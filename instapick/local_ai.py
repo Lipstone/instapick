@@ -16,7 +16,8 @@ DEFAULT_MODEL = "gemma3:4b"
 MODEL_ENV = "INSTAPICK_OLLAMA_MODEL"
 DOWNLOAD_URL = "https://ollama.com/download/windows"
 CHAT_TIMEOUT = 300.0
-PROBE_TIMEOUT = 2.0
+PROBE_TIMEOUT = 5.0
+MAX_FAILURES = 2
 # Un téléchargement de plusieurs Go : pas de limite globale, mais 10 min sans aucun octet = échec.
 PULL_TIMEOUT = httpx.Timeout(10.0, read=600.0)
 
@@ -37,14 +38,17 @@ def _full(name: str) -> str:
 
 
 def ollama_status(model: str) -> str:
-    """« absent » (Ollama ne répond pas), « sans-modele » ou « pret »."""
+    """« absent » (connexion refusée : pas installé ou pas lancé), « muet » (ne répond pas :
+    délai dépassé, erreur 5xx…), « sans-modele » ou « pret »."""
     try:
         with make_http(PROBE_TIMEOUT) as http:
             resp = http.get("/api/tags")
             resp.raise_for_status()
             models = resp.json().get("models") or []
-    except (httpx.HTTPError, ValueError, AttributeError):
+    except httpx.ConnectError:
         return "absent"
+    except (httpx.HTTPError, ValueError, AttributeError):
+        return "muet"
     names = {_full(m.get("name") or m.get("model") or "") for m in models if isinstance(m, dict)}
     return "pret" if _full(model) in names else "sans-modele"
 
@@ -55,7 +59,30 @@ def output_schema(output_format: type[BaseModel]) -> dict:
     schema = output_format.model_json_schema()
     schema["properties"].pop("source", None)
     schema["required"] = list(schema["properties"])
+    if "subject_box" in schema["properties"]:
+        # anyOf/prefixItems alourdissent trop la grammaire d'Ollama : tableau simple, [] = pas de sujet.
+        schema["properties"]["subject_box"] = {"type": "array", "items": {"type": "number"}}
     return schema
+
+
+def describe_error(exc: Exception) -> str:
+    """Cause d'un échec, en français et lisible."""
+    if isinstance(exc, httpx.TimeoutException):
+        return "délai dépassé"
+    if isinstance(exc, httpx.ConnectError):
+        return "Ollama ne répond pas"
+    if isinstance(exc, httpx.HTTPStatusError):
+        detail = None
+        try:
+            body = exc.response.json()
+            if isinstance(body, dict) and body.get("error"):
+                detail = str(body["error"])
+        except ValueError:
+            pass
+        return detail or f"erreur HTTP {exc.response.status_code}"
+    if isinstance(exc, httpx.HTTPError):
+        return f"erreur réseau ({exc})"
+    return f"réponse inutilisable ({exc})"
 
 
 class OllamaClient:
@@ -64,6 +91,8 @@ class OllamaClient:
     def __init__(self, model: str = DEFAULT_MODEL, http: httpx.Client | None = None):
         self.model = model
         self._http = http
+        self._failures = 0
+        self._dead = False
 
     @property
     def cache_tag(self) -> str:
@@ -75,27 +104,42 @@ class OllamaClient:
             self._http = make_http(CHAT_TIMEOUT)
         return self._http
 
+    def _fail(self, label: str, exc: Exception) -> None:
+        log.warning("IA locale indisponible pour %s (%s) : mode dégradé", label, describe_error(exc))
+        self._failures += 1
+        if self._failures >= MAX_FAILURES and not self._dead:
+            self._dead = True
+            log.warning("L'IA locale ne répond plus : suite du traitement sans IA")
+
     def structured(self, output_format: type[BaseModel], content: list, label: str):
-        texts = [b["text"] for b in content if b.get("type") == "text"]
-        images = [b["source"]["data"] for b in content if b.get("type") == "image"]
-        message = {"role": "user", "content": "\n\n".join([*texts, JSON_HINT])}
-        if images:
-            message["images"] = images
-        body = {
-            "model": self.model,
-            "messages": [message],
-            "stream": False,
-            "format": output_schema(output_format),
-            "options": {"temperature": 0.2},
-        }
+        if self._dead:
+            return None
         try:
+            texts = [b["text"] for b in content if b.get("type") == "text"]
+            images = [b["source"]["data"] for b in content if b.get("type") == "image"]
+            message = {"role": "user", "content": "\n\n".join([*texts, JSON_HINT])}
+            if images:
+                message["images"] = images
+            body = {
+                "model": self.model,
+                "messages": [message],
+                "stream": False,
+                "format": output_schema(output_format),
+                "options": {"temperature": 0.2},
+            }
             resp = self._client().post("/api/chat", json=body)
             resp.raise_for_status()
-            return output_format.model_validate_json(resp.json()["message"]["content"])
+            data = json.loads(resp.json()["message"]["content"])
+            if isinstance(data, dict) and isinstance(data.get("subject_box"), list) \
+                    and len(data["subject_box"]) != 4:
+                data["subject_box"] = None
+            result = output_format.model_validate(data)
         except (httpx.HTTPError, ValueError, KeyError, TypeError) as exc:
             # ValueError couvre le JSON invalide et la ValidationError de pydantic.
-            log.warning("IA locale indisponible pour %s (%s) : mode dégradé", label, exc)
+            self._fail(label, exc)
             return None
+        self._failures = 0
+        return result
 
 
 def pull_model(model: str, out=print) -> bool:
@@ -123,6 +167,9 @@ def pull_model(model: str, out=print) -> bool:
                             last = pct
                     if event.get("status") == "success":
                         return True
+    except KeyboardInterrupt:
+        out("Téléchargement interrompu")
+        return False
     except (httpx.HTTPError, ValueError) as exc:
         out(f"Téléchargement interrompu ({exc}). Relancez : instapick installer-ia")
         return False

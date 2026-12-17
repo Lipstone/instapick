@@ -18,10 +18,11 @@ dependencies = [
     "anthropic",
     "fastapi",
     "uvicorn",
+    "httpx",
 ]
 
 [project.optional-dependencies]
-dev = ["pytest", "httpx"]
+dev = ["pytest"]
 
 [project.scripts]
 instapick = "instapick.cli:main"

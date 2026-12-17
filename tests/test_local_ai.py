@@ -279,3 +279,101 @@ def test_web_run_uses_local_backend(tmp_path, make_photo):
     assert (Path(posts[0]) / "caption.txt").read_text(encoding="utf-8").startswith("Bonjour")
     assert app.post("/api/run", json={"count": 1, "no_ai": True}).status_code == 200
     assert len(paths) == 2  # « sans IA » : aucun appel
+
+
+# --- robustesse (disjoncteur, schéma simplifié, messages, statut) --------------
+
+def _ask(client, label="x"):
+    return client.structured(Analysis, [{"type": "text", "text": "hi"}], label)
+
+
+def test_breaker_after_two_timeouts(capsys, caplog):
+    calls = []
+
+    def handler(request):
+        calls.append(1)
+        raise httpx.ReadTimeout("lent", request=request)
+
+    client = OllamaClient("gemma3:4b", _http(handler))
+    assert [_ask(client, f"p{i}") for i in range(5)] == [None] * 5
+    assert len(calls) == 2
+    out = capsys.readouterr().out + caplog.text
+    assert out.count("L'IA locale ne répond plus : suite du traitement sans IA") == 1
+
+
+def test_breaker_resets_on_success():
+    calls = []
+    ok = json.dumps({"aesthetic": 6})
+    replies = iter(["fail", "ok", "fail", "ok", "fail", "ok"])
+
+    def handler(request):
+        calls.append(1)
+        if next(replies) == "fail":
+            raise httpx.ReadTimeout("lent", request=request)
+        return _chat_reply(ok)
+
+    client = OllamaClient("gemma3:4b", _http(handler))
+    results = [_ask(client) for _ in range(6)]
+    assert len(calls) == 6 and results[1] is not None and results[0] is None
+
+
+def test_schema_subject_box_is_simple():
+    schema = local_ai.output_schema(Analysis)
+    assert schema["properties"]["subject_box"] == {"type": "array", "items": {"type": "number"}}
+    assert "anyOf" not in json.dumps(schema["properties"]["subject_box"])
+    assert "prefixItems" not in json.dumps(schema)
+
+
+@pytest.mark.parametrize("box,expected", [([], None), ([0.1, 0.2], None), ([0.1, 0.2, 0.6, 0.9], (0.1, 0.2, 0.6, 0.9))])
+def test_empty_or_wrong_length_box(box, expected):
+    client = OllamaClient("m", _http(lambda r: _chat_reply(json.dumps({"subject_box": box, "aesthetic": 7}))))
+    a = _ask(client)
+    assert a is not None and a.subject_box == expected and a.aesthetic == 7
+
+
+@pytest.mark.parametrize("handler,text", [
+    (lambda r: (_ for _ in ()).throw(httpx.ReadTimeout("t", request=r)), "délai dépassé"),
+    (_refused, "Ollama ne répond pas"),
+    (lambda r: httpx.Response(404, json={"error": "model 'zz' not found"}), "model 'zz' not found"),
+])
+def test_french_warnings(handler, text, caplog):
+    assert _ask(OllamaClient("m", _http(handler)), "photo.jpg") is None
+    assert text in caplog.text and "photo.jpg" in caplog.text
+
+
+def test_image_extraction_error_is_caught(caplog):
+    client = OllamaClient("m", _http(lambda r: _chat_reply("{}")))
+    assert client.structured(Analysis, [{"type": "image"}], "p") is None
+
+
+def test_status_distinguishes_refused_and_mute(ollama):
+    ollama(_refused)
+    assert local_ai.ollama_status("m") == "absent"
+    ollama(lambda r: (_ for _ in ()).throw(httpx.ReadTimeout("t", request=r)))
+    assert local_ai.ollama_status("m") == "muet"
+    ollama(lambda r: httpx.Response(503))
+    assert local_ai.ollama_status("m") == "muet"
+    assert local_ai.PROBE_TIMEOUT == 5.0
+
+
+def test_installer_ia_mute_ollama_does_not_say_install(ollama, capsys):
+    ollama(lambda r: (_ for _ in ()).throw(httpx.ReadTimeout("t", request=r)))
+    assert main(["installer-ia"]) == 1
+    out = capsys.readouterr().out
+    assert "ne répond pas" in out and "redémarrez" in out.lower() and "download" not in out
+
+
+def test_auto_mute_ollama_message(no_claude, ollama, capsys):
+    ollama(lambda r: httpx.Response(500))
+    assert _make_client("auto") is None
+    out = capsys.readouterr().out
+    assert "ne répond pas" in out and "installer-ia" not in out
+
+
+def test_pull_keyboard_interrupt(ollama, capsys):
+    def handler(request):
+        raise KeyboardInterrupt
+
+    ollama(handler)
+    assert local_ai.pull_model("m") is False
+    assert "Téléchargement interrompu" in capsys.readouterr().out

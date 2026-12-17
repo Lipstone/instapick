@@ -26,6 +26,7 @@ from ..cli import STATE_DIR, run_pipeline
 from ..crop import apply_crop, choose_format, compute_crop
 from ..fsutil import write_atomic
 from ..history import History
+from ..local_ai import OllamaClient
 from ..metadata import open_image, read_metadata
 from ..models import Analysis, Annotation, PhotoMeta
 from ..scan import scan_library
@@ -56,7 +57,7 @@ def _fit(img: Image.Image, side: int) -> Image.Image:
 def create_app(
     library: Path,
     out: Path,
-    client_factory: Callable[[], anthropic.Anthropic | None],
+    client_factory: Callable[[], anthropic.Anthropic | OllamaClient | None],
 ) -> FastAPI:
     library = Path(library).resolve()
     out = Path(out)

@@ -45,7 +45,7 @@ def run_pipeline(
     library: Path,
     out: Path,
     count: int,
-    client: anthropic.Anthropic | None,
+    client: anthropic.Anthropic | OllamaClient | None,
     dry_run: bool,
 ) -> list[Path]:
     library = Path(library)
@@ -133,6 +133,8 @@ def _local_client(model: str) -> OllamaClient | None:
     if status == "sans-modele":
         print(f"Ollama est installé mais le modèle {model} manque : mode sans IA. "
               f"Pour l'installer, lancez : ollama pull {model}")
+    elif status == "muet":
+        print("Ollama ne répond pas : mode sans IA (redémarrez-le puis relancez)")
     else:
         print(_NO_OLLAMA)
     return None
@@ -198,8 +200,12 @@ def _cmd_annotate(args: argparse.Namespace) -> int:
 def _cmd_installer_ia(args: argparse.Namespace) -> int:
     model = local_ai.model_name(args.model)
     status = local_ai.ollama_status(model)
+    if status == "muet":
+        print("Ollama est installé mais ne répond pas. Redémarrez-le (quittez-le puis rouvrez-le), "
+              "puis relancez : instapick installer-ia")
+        return 1
     if status == "absent":
-        print("Ollama ne répond pas sur ce PC. Pour installer l'IA locale gratuite :")
+        print("Ollama est introuvable sur ce PC (pas installé ou pas lancé). Pour installer l'IA locale gratuite :")
         print(f"  1. Téléchargez Ollama : {local_ai.DOWNLOAD_URL}")
         print("  2. Installez-le (double-clic sur le fichier téléchargé), puis laissez-le ouvert.")
         print("  3. Relancez : instapick installer-ia")
