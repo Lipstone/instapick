@@ -15,7 +15,7 @@ from pydantic import BaseModel, Field
 from PIL import Image
 
 from .. import retouch
-from ..analyze import cache_path
+from ..analyze import cache_path, latest_cached, read_cached
 from ..annotations import (
     annotation_from_dict,
     annotation_to_dict,
@@ -86,11 +86,9 @@ def create_app(
         return load_annotations(library, [meta.path])[meta.path]
 
     def analysis_of(meta: PhotoMeta, annotation: Annotation) -> Analysis | None:
-        path = cache_path(state / "cache", meta, annotation)
-        try:
-            return Analysis.model_validate_json(path.read_text(encoding="utf-8"))
-        except (OSError, ValueError):
-            return None
+        # Repli sur la dernière analyse connue : une légende modifiée n'efface pas l'analyse affichée.
+        exact = read_cached(cache_path(state / "cache", meta, annotation))
+        return exact or latest_cached(state / "cache", meta)
 
     def crop_of(meta, img, format, fx, fy):
         annotation = annotation_of(meta)

@@ -41,10 +41,41 @@ def fallback_analysis(meta: PhotoMeta) -> Analysis:
     )
 
 
+# Seuls ces champs d'annotation éclairent l'analyse : les modifier relance Claude ;
+# post, format, focus et retouche n'y changent rien (pas de nouvel appel payant).
+_ANALYSIS_FIELDS = ("caption", "location", "tags")
+
+
+def _analysis_annotation(annotation: Annotation) -> dict:
+    d = annotation_to_dict(annotation)
+    return {k: d[k] for k in _ANALYSIS_FIELDS if k in d}
+
+
 def cache_path(cache_dir: Path, meta: PhotoMeta, annotation: Annotation) -> Path:
-    blob = json.dumps(annotation_to_dict(annotation), sort_keys=True, ensure_ascii=False)
+    blob = json.dumps(_analysis_annotation(annotation), sort_keys=True, ensure_ascii=False)
     digest = hashlib.sha256(blob.encode("utf-8")).hexdigest()[:16]
     return cache_dir / f"{meta.sha256}-{digest}.json"
+
+
+def read_cached(path: Path) -> Analysis | None:
+    try:
+        return Analysis.model_validate_json(path.read_text(encoding="utf-8"))
+    except (ValueError, OSError):  # ValidationError et UnicodeDecodeError sont des ValueError
+        return None
+
+
+def latest_cached(cache_dir: Path, meta: PhotoMeta) -> Analysis | None:
+    """Analyse en cache la plus récente de la photo, quelle que soit l'annotation."""
+    try:
+        files = sorted(Path(cache_dir).glob(f"{meta.sha256}-*.json"),
+                       key=lambda p: p.stat().st_mtime, reverse=True)
+    except OSError:
+        return None
+    for path in files:
+        analysis = read_cached(path)
+        if analysis is not None:
+            return analysis
+    return None
 
 
 def _encode(img: Image.Image) -> str:
@@ -71,7 +102,7 @@ def _context(meta: PhotoMeta, annotation: Annotation) -> str:
         lines.append(f"- mots-clés : {', '.join(meta.keywords)}")
     if meta.rating is not None:
         lines.append(f"- note : {meta.rating}/5")
-    ann = annotation_to_dict(annotation)
+    ann = _analysis_annotation(annotation)
     if ann:
         lines += ["", "Annotation de l'utilisateur :", json.dumps(ann, ensure_ascii=False)]
     return "\n".join(lines)
@@ -119,10 +150,10 @@ def analyze_photo(
 
     path = cache_path(cache_dir, meta, annotation)
     if path.exists():
-        try:
-            return Analysis.model_validate_json(path.read_text(encoding="utf-8"))
-        except (ValueError, OSError):  # ValidationError et UnicodeDecodeError sont des ValueError
-            log.warning("Cache d'analyse illisible pour %s, nouvelle analyse", meta.path.name)
+        cached = read_cached(path)
+        if cached is not None:
+            return cached
+        log.warning("Cache d'analyse illisible pour %s, nouvelle analyse", meta.path.name)
 
     content = [
         {"type": "image", "source": {"type": "base64", "media_type": "image/jpeg", "data": _encode(img)}},

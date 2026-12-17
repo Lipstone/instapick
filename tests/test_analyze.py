@@ -104,3 +104,41 @@ def test_unwritable_cache_only_warns(tmp_path, make_photo, caplog):
     blocker.write_text("un fichier, pas un dossier")
     a = analyze_photo(FakeClient([SAMPLE_ANALYSIS]), open_image(p), meta, Annotation(), blocker)
     assert a.source == "claude" and "cache" in caplog.text.lower()
+
+
+def test_non_content_annotation_edits_keep_cache(tmp_path, make_photo):
+    p = make_photo("a.jpg")
+    meta = read_metadata(p)
+    client = FakeClient([SAMPLE_ANALYSIS])
+    base = Annotation(caption="phare")
+    analyze_photo(client, open_image(p), meta, base, tmp_path / "cache")
+    edited = Annotation(caption="phare", post="must", format="square", focus=(0.2, 0.3),
+                        retouch={"exposure": 0.5})
+    a = analyze_photo(client, open_image(p), meta, edited, tmp_path / "cache")
+    assert len(client.calls) == 1 and a.source == "claude"
+    assert cache_path(tmp_path / "cache", meta, base) == cache_path(tmp_path / "cache", meta, edited)
+
+
+def test_location_and_tags_change_cache_key(tmp_path, make_photo):
+    meta = read_metadata(make_photo("a.jpg"))
+    keys = {cache_path(tmp_path, meta, a) for a in
+            (Annotation(), Annotation(location="Biarritz"), Annotation(tags=["surf"]))}
+    assert len(keys) == 3
+
+
+def test_latest_cached_returns_newest_analysis_of_photo(tmp_path, make_photo):
+    import os
+
+    from instapick.analyze import latest_cached
+
+    meta = read_metadata(make_photo("a.jpg"))
+    cache = tmp_path / "cache"
+    assert latest_cached(cache, meta) is None
+    old = cache_path(cache, meta, Annotation(caption="v1"))
+    new = cache_path(cache, meta, Annotation(caption="v2"))
+    cache.mkdir()
+    old.write_text(Analysis(description="ancienne").model_dump_json())
+    new.write_text(Analysis(description="récente").model_dump_json())
+    os.utime(old, (1, 1))
+    (cache / "zz-not-this-photo.json").write_text(Analysis(description="autre").model_dump_json())
+    assert latest_cached(cache, meta).description == "récente"

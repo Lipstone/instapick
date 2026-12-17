@@ -76,3 +76,21 @@ def test_damaged_history_does_not_break_list(api, tmp_path):
     (tmp_path / "lib/.instapick/history.json").write_text("{cassé", encoding="utf-8")
     r = api.get("/api/photos")
     assert r.status_code == 200 and len(r.json()) == 2
+
+
+def test_detail_shows_previous_analysis_after_caption_edit(api, tmp_path):
+    from instapick.analyze import cache_path
+    from instapick.metadata import read_metadata
+    from instapick.models import Analysis, Annotation
+
+    meta = read_metadata(tmp_path / "lib/a.jpg")
+    path = cache_path(tmp_path / "lib/.instapick/cache", meta, Annotation())
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(Analysis(description="phare", subject_box=(0.8, 0.1, 0.95, 0.9)).model_dump_json())
+    i = ids(api)["a.jpg"]
+    api.put(f"/api/photos/{i}/annotation", json={"post": "must", "format": "square"})
+    assert api.get(f"/api/photos/{i}").json()["analysis"]["description"] == "phare"
+    api.put(f"/api/photos/{i}/annotation", json={"caption": "nouvelle légende"})
+    assert api.get(f"/api/photos/{i}").json()["analysis"]["description"] == "phare"
+    box = api.get(f"/api/photos/{i}/crop", params={"format": "square"}).json()["box"]
+    assert box[2] == 4000  # cadre poussé vers le sujet de l'analyse de repli
