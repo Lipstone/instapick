@@ -1,0 +1,77 @@
+import base64
+import io
+
+import anthropic
+import httpx
+import pytest
+from PIL import Image
+
+from instapick.analyze import analyze_photo, cache_path
+from instapick.annotations import annotation_to_dict
+from instapick.metadata import open_image, read_metadata
+from instapick.models import Analysis, Annotation
+
+from .conftest import XMP_RATING_4, FakeClient
+
+SAMPLE_ANALYSIS = Analysis(aesthetic=7, instagram_fit=6, description="x")
+
+
+def test_analysis_is_requested_with_image_metadata_and_annotation(tmp_path, make_photo):
+    p = make_photo("a.jpg", size=(4000, 3000))
+    meta = read_metadata(p)
+    client = FakeClient([Analysis(subject_box=(0.1, 0.1, 0.5, 0.9), aesthetic=8, instagram_fit=7,
+                                  suggested_format="portrait", description="phare", issues=[])])
+    a = analyze_photo(client, open_image(p), meta, Annotation(caption="phare au couchant"), tmp_path / "cache")
+    kw = client.calls[0]
+    assert kw["model"] == "claude-opus-5-5" and kw["output_format"] is Analysis
+    assert kw["betas"] == ["server-side-fallback-2026-07-01"] and kw["fallbacks"] == "default"
+    assert kw["thinking"] == {"type": "adaptive"} and kw["output_config"] == {"effort": "low"}
+    content = kw["messages"][0]["content"]
+    assert content[0]["type"] == "image" and "phare au couchant" in content[1]["text"]
+    assert max(Image.open(io.BytesIO(base64.b64decode(content[0]["source"]["data"]))).size) <= 1568
+    assert a.aesthetic == 8 and a.source == "claude"
+
+
+def test_second_call_uses_cache(tmp_path, make_photo):
+    p = make_photo("a.jpg")
+    meta = read_metadata(p)
+    client = FakeClient([SAMPLE_ANALYSIS])
+    analyze_photo(client, open_image(p), meta, Annotation(), tmp_path / "cache")
+    analyze_photo(client, open_image(p), meta, Annotation(), tmp_path / "cache")
+    assert len(client.calls) == 1
+
+
+def test_changed_annotation_reruns_analysis(tmp_path, make_photo):
+    p = make_photo("a.jpg")
+    meta = read_metadata(p)
+    client = FakeClient([SAMPLE_ANALYSIS, SAMPLE_ANALYSIS])
+    analyze_photo(client, open_image(p), meta, Annotation(), tmp_path / "cache")
+    analyze_photo(client, open_image(p), meta, Annotation(caption="autre"), tmp_path / "cache")
+    assert len(client.calls) == 2
+    assert cache_path(tmp_path / "cache", meta, Annotation()) != cache_path(
+        tmp_path / "cache", meta, Annotation(caption="autre"))
+
+
+def test_no_client_means_fallback(tmp_path, make_photo):
+    meta = read_metadata(make_photo("a.jpg", xmp=XMP_RATING_4))
+    a = analyze_photo(None, open_image(meta.path), meta, Annotation(), tmp_path / "cache")
+    assert a.source == "fallback" and a.instagram_fit == 9
+
+
+def test_analyze_falls_back_on_api_error_and_refusal(tmp_path, make_photo, caplog):
+    p = make_photo("a.jpg")
+    meta = read_metadata(p)
+    errors = (anthropic.APIConnectionError(request=httpx.Request("POST", "https://x")), "refusal")
+    for i, resp in enumerate(errors):
+        a = analyze_photo(FakeClient([resp]), open_image(p), meta, Annotation(), tmp_path / f"c{i}")
+        assert a.source == "fallback"
+    assert "a.jpg" in caplog.text
+    assert not any(tmp_path.rglob("*.json"))  # un repli n'est jamais mis en cache
+
+
+def test_invalid_subject_box_is_dropped(tmp_path, make_photo):
+    p = make_photo("a.jpg")
+    meta = read_metadata(p)
+    bad = Analysis(subject_box=(0.6, 0.1, 0.4, 0.9))
+    a = analyze_photo(FakeClient([bad]), open_image(p), meta, Annotation(), tmp_path / "cache")
+    assert a.subject_box is None and a.source == "claude"

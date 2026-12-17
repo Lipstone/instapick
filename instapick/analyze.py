@@ -1,0 +1,131 @@
+"""Analyse esthétique par Claude vision, avec cache disque et mode dégradé."""
+from __future__ import annotations
+
+import base64
+import hashlib
+import io
+import json
+import logging
+from pathlib import Path
+
+import anthropic
+from PIL import Image
+from pydantic import ValidationError
+
+from .annotations import annotation_to_dict
+from .models import Analysis, Annotation, PhotoMeta
+
+log = logging.getLogger(__name__)
+
+MODEL = "claude-opus-5-5"
+MAX_SIDE = 1568
+
+PROMPT = (
+    "Évalue cette photo pour une publication Instagram. Donne une note esthétique "
+    "et une note d'adéquation à Instagram (de 0 à 10), le format conseillé "
+    "(portrait, square ou landscape), une courte description, les défauts éventuels, "
+    "et la boîte du sujet principal en coordonnées normalisées (x0, y0, x1, y1 entre 0 et 1, "
+    "après redressement de l'image)."
+)
+
+
+def fallback_analysis(meta: PhotoMeta) -> Analysis:
+    score = min(10.0, 5 + (meta.rating or 0))
+    return Analysis(
+        subject_box=None,
+        aesthetic=score,
+        instagram_fit=score,
+        description=meta.title or "",
+        source="fallback",
+    )
+
+
+def cache_path(cache_dir: Path, meta: PhotoMeta, annotation: Annotation) -> Path:
+    blob = json.dumps(annotation_to_dict(annotation), sort_keys=True, ensure_ascii=False)
+    digest = hashlib.sha256(blob.encode("utf-8")).hexdigest()[:16]
+    return cache_dir / f"{meta.sha256}-{digest}.json"
+
+
+def _encode(img: Image.Image) -> str:
+    img = img.convert("RGB")
+    if max(img.size) > MAX_SIDE:
+        img = img.copy()
+        img.thumbnail((MAX_SIDE, MAX_SIDE))
+    buf = io.BytesIO()
+    img.save(buf, "JPEG", quality=85)
+    return base64.b64encode(buf.getvalue()).decode("ascii")
+
+
+def _context(meta: PhotoMeta, annotation: Annotation) -> str:
+    lines = [PROMPT, "", "Métadonnées :"]
+    if meta.taken_at:
+        lines.append(f"- date : {meta.taken_at.isoformat()}")
+    if meta.gps:
+        lines.append(f"- GPS : {meta.gps[0]:.5f}, {meta.gps[1]:.5f}")
+    if meta.camera:
+        lines.append(f"- appareil : {meta.camera}")
+    if meta.focal_mm:
+        lines.append(f"- focale : {meta.focal_mm} mm")
+    if meta.keywords:
+        lines.append(f"- mots-clés : {', '.join(meta.keywords)}")
+    if meta.rating is not None:
+        lines.append(f"- note : {meta.rating}/5")
+    ann = annotation_to_dict(annotation)
+    if ann:
+        lines += ["", "Annotation de l'utilisateur :", json.dumps(ann, ensure_ascii=False)]
+    return "\n".join(lines)
+
+
+def _valid_box(box) -> bool:
+    if box is None:
+        return True
+    x0, y0, x1, y1 = box
+    return all(0 <= v <= 1 for v in box) and x0 < x1 and y0 < y1
+
+
+def analyze_photo(
+    client: anthropic.Anthropic | None,
+    img: Image.Image,
+    meta: PhotoMeta,
+    annotation: Annotation,
+    cache_dir: Path,
+) -> Analysis:
+    if client is None:
+        return fallback_analysis(meta)
+
+    path = cache_path(cache_dir, meta, annotation)
+    if path.exists():
+        try:
+            return Analysis.model_validate_json(path.read_text(encoding="utf-8"))
+        except (ValidationError, OSError):
+            log.warning("Cache d'analyse illisible pour %s, nouvelle analyse", meta.path.name)
+
+    content = [
+        {"type": "image", "source": {"type": "base64", "media_type": "image/jpeg", "data": _encode(img)}},
+        {"type": "text", "text": _context(meta, annotation)},
+    ]
+    try:
+        response = client.beta.messages.parse(
+            model=MODEL,
+            max_tokens=16000,
+            thinking={"type": "adaptive"},
+            output_config={"effort": "low"},
+            betas=["server-side-fallback-2026-07-01"],
+            fallbacks="default",
+            messages=[{"role": "user", "content": content}],
+            output_format=Analysis,
+        )
+        if response.stop_reason == "refusal" or response.parsed_output is None:
+            log.warning("Analyse refusée pour %s : mode dégradé", meta.path.name)
+            return fallback_analysis(meta)
+        analysis = response.parsed_output
+    except (anthropic.APIError, ValidationError) as exc:
+        log.warning("Analyse impossible pour %s (%s) : mode dégradé", meta.path.name, exc)
+        return fallback_analysis(meta)
+
+    analysis = analysis.model_copy(update={"source": "claude"})
+    if not _valid_box(analysis.subject_box):
+        analysis = analysis.model_copy(update={"subject_box": None})
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(analysis.model_dump_json(), encoding="utf-8")
+    return analysis

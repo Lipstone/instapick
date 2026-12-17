@@ -97,3 +97,42 @@ def noise_image():
 @pytest.fixture
 def other_image():
     return _noise((800, 600), 2)
+
+
+class _Parsed:
+    def __init__(self, stop_reason, parsed_output):
+        self.stop_reason = stop_reason
+        self.parsed_output = parsed_output
+
+
+class _Messages:
+    def __init__(self, owner):
+        self._owner = owner
+
+    def parse(self, **kw):
+        self._owner.calls.append(kw)
+        resp = self._owner._responses.pop(0)
+        if isinstance(resp, Exception):
+            raise resp
+        if resp == "refusal":
+            return _Parsed("refusal", None)
+        return _Parsed("end_turn", resp)
+
+
+class _Beta:
+    def __init__(self, owner):
+        self.messages = _Messages(owner)
+
+
+class FakeClient:
+    """Faux client Anthropic : `.messages.parse` et `.beta.messages.parse` partagent `.calls`.
+
+    Chaque réponse en file : un modèle pydantic (parsed_output), une exception (levée)
+    ou la chaîne "refusal".
+    """
+
+    def __init__(self, responses):
+        self._responses = list(responses)
+        self.calls: list[dict] = []
+        self.messages = _Messages(self)
+        self.beta = _Beta(self)
