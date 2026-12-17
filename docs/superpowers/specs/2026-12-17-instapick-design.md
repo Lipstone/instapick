@@ -26,7 +26,7 @@ Un outil (ligne de commande + interface web locale) qui parcourt une banque de p
 - **Bouton « Préparer les posts »** : lance la sélection et l'export (nombre de posts, avec ou sans IA) et affiche les dossiers créés.
 
 ## Traitement
-1. **Analyse** de chaque photo : qualité technique (netteté, exposition), empreinte perceptuelle (doublons), et analyse visuelle par Claude (`claude-opus-5-5`) : sujet principal (boîte), note esthétique 0–10, adéquation Instagram 0–10, format conseillé, défauts. Résultats mis en cache par photo. Sans clé API ou en cas d'échec : mode dégradé sans IA.
+1. **Analyse** de chaque photo : qualité technique (netteté, exposition), empreinte perceptuelle (doublons), et analyse visuelle par Claude (`claude-opus-5-5`) : sujet principal (boîte), note esthétique 0–10, adéquation Instagram 0–10, format conseillé, défauts. Résultats mis en cache par photo. Sans clé API, IA locale gratuite via Ollama (`gemma3:4b` par défaut) si elle est installée ; sinon, ou en cas d'échec : mode dégradé sans IA. Choix forcé avec `--ia {auto,claude,locale,aucune}`.
 2. **Sélection** de N photos (`--count`, défaut 3) : `post: never` et photos déjà postées exclues ; `post: must` passent en premier ; sinon classement par score ; un seul exemplaire par groupe de quasi-doublons.
 3. **Recadrage** aux formats Instagram : portrait 4:5 (1080×1350), carré 1:1 (1080×1080), paysage 1.91:1 (1080×566), story 9:16 (1080×1920). Centrage : `focus` de l'annotation, sinon sujet détecté par Claude, sinon centre.
 4. **Retouche automatique** légère (niveaux, exposition, contraste, saturation, balance, netteté), surchargeable par l'annotation.

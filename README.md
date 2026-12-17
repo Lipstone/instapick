@@ -15,7 +15,25 @@ pip install -e ".[dev]"
 
 ## Authentification
 
-L'analyse et les légendes utilisent l'API Claude. Connectez-vous avec `ant auth login`, ou définissez la variable d'environnement `ANTHROPIC_API_KEY`. Sans accès (ou avec `--no-ai`), l'outil tourne en mode dégradé sans IA.
+L'analyse et les légendes utilisent l'API Claude. Connectez-vous avec `ant auth login`, ou définissez la variable d'environnement `ANTHROPIC_API_KEY`. Sans accès Claude, l'outil utilise l'IA locale gratuite si elle est installée (voir ci-dessous), sinon il tourne en mode dégradé sans IA.
+
+Choix de l'IA, pour `run` comme pour `annotate` : `--ia auto` (par défaut : Claude si une clé existe, sinon l'IA locale, sinon aucune), `--ia claude`, `--ia locale` ou `--ia aucune` (équivalent de `--no-ai`). Une ligne au démarrage indique l'IA utilisée.
+
+## IA locale gratuite (Ollama)
+
+Sans compte ni clé, une IA tourne directement sur votre PC :
+
+1. Installez Ollama : téléchargez-le sur https://ollama.com/download/windows, lancez l'installateur et laissez Ollama ouvert.
+2. Installez le modèle (environ 3 Go à télécharger, une seule fois) :
+   ```
+   instapick installer-ia
+   ```
+3. Lancez l'outil normalement (remplacez `D:\Photos` par votre dossier de photos) ; l'IA locale est choisie automatiquement :
+   ```
+   instapick run D:\Photos
+   ```
+
+L'IA locale est plus lente (jusqu'à une minute par photo) et moins précise que Claude, et il faut environ 8 Go de RAM. Le modèle par défaut est `gemma3:4b` ; pour en utiliser un autre : `--model NOM` ou la variable d'environnement `INSTAPICK_OLLAMA_MODEL` (puis `instapick installer-ia --model NOM`).
 
 ## Banque de photos
 
@@ -66,7 +84,8 @@ Pour essayer l'interface sans vos photos : `python tests/make_sample_library.py`
 ```
 instapick run BANQUE                        # 3 posts dans BANQUE/../a-poster
 instapick run BANQUE --count 5 --out D:\a-poster
-instapick run BANQUE --no-ai                # sans appel à l'API Claude
+instapick run BANQUE --no-ai                # sans aucune IA
+instapick run BANQUE --ia locale            # forcer l'IA locale (Ollama)
 instapick run BANQUE --dry-run              # affiche le classement, n'écrit rien
 instapick mark-posted a-poster/2026-07-14_IMG_0001   # ne plus reproposer cette photo
 ```
