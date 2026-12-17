@@ -91,15 +91,24 @@ def create_app(
         exact = read_cached(cache_path(state / "cache", meta, annotation))
         return exact or latest_cached(state / "cache", meta)
 
-    def crop_of(meta, img, format, fx, fy):
+    def crop_of(meta, img, format, fx, fy, nofocus=False):
         annotation = annotation_of(meta)
         analysis = analysis_of(meta, annotation)
         fmt = format or choose_format(img.width, img.height, annotation, analysis)
         if fmt not in ("portrait", "square", "landscape", "story"):
             raise HTTPException(422, f"format invalide : {fmt}")
-        focus = (fx, fy) if fx is not None and fy is not None else annotation.focus
+        if nofocus:  # point retiré dans l'interface, pas encore enregistré
+            focus = None
+        elif fx is not None and fy is not None:
+            focus = (fx, fy)
+        else:
+            focus = annotation.focus
         box = compute_crop(img.width, img.height, fmt, focus, analysis.subject_box if analysis else None)
         return fmt, box
+
+    def auto_retouch_of(img, fmt, box) -> dict:
+        cropped, _ = apply_crop(img, fmt, box)
+        return dataclasses.asdict(retouch.auto_params(cropped))
 
     rescan()
 
@@ -130,6 +139,7 @@ def create_app(
         annotation = annotation_of(meta)
         analysis = analysis_of(meta, annotation)
         img = open_image(meta.path)
+        fmt, box = crop_of(meta, img, None, None, None)
         return {
             "id": photo_id,
             "relpath": relpath(meta),
@@ -145,7 +155,8 @@ def create_app(
             },
             "annotation": annotation_to_dict(annotation),
             "analysis": analysis.model_dump() if analysis else None,
-            "auto_retouch": dataclasses.asdict(retouch.auto_params(img)),
+            # Même base que l'aperçu et l'export : l'exposition auto du cadre, pas de l'image entière.
+            "auto_retouch": auto_retouch_of(img, fmt, box),
         }
 
     @app.get("/api/photos/{photo_id}/thumb")
@@ -164,11 +175,18 @@ def create_app(
         return _jpeg(_fit(open_image(meta.path), FULL_SIDE))
 
     @app.get("/api/photos/{photo_id}/crop")
-    def crop(photo_id: str, format: str | None = None, fx: float | None = None, fy: float | None = None):
+    def crop(
+        photo_id: str,
+        format: str | None = None,
+        fx: float | None = None,
+        fy: float | None = None,
+        nofocus: bool = False,
+    ):
         meta = get_meta(photo_id)
         img = open_image(meta.path)
-        fmt, box = crop_of(meta, img, format, fx, fy)
-        return {"format": fmt, "box": list(box), "width": img.width, "height": img.height}
+        fmt, box = crop_of(meta, img, format, fx, fy, nofocus)
+        return {"format": fmt, "box": list(box), "width": img.width, "height": img.height,
+                "auto_retouch": auto_retouch_of(img, fmt, box)}
 
     @app.get("/api/photos/{photo_id}/preview")
     def preview(
@@ -182,10 +200,11 @@ def create_app(
         warmth: float | None = None,
         sharpen: float | None = None,
         auto_level: bool | None = None,
+        nofocus: bool = False,
     ):
         meta = get_meta(photo_id)
         img = open_image(meta.path)
-        fmt, box = crop_of(meta, img, format, fx, fy)
+        fmt, box = crop_of(meta, img, format, fx, fy, nofocus)
         cropped, _ = apply_crop(img, fmt, box)
         given = dict(exposure=exposure, contrast=contrast, saturation=saturation,
                      warmth=warmth, sharpen=sharpen, auto_level=auto_level)

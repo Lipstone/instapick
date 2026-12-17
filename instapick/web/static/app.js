@@ -20,6 +20,7 @@ const state = {
   detail: null,
   edit: null, // { post, format, focus, retouch (valeurs modifiées), caption, tags, location }
   dirty: false,
+  leaveFailed: false, // dernier enregistrement automatique en quittant la fiche en échec
   autoFormat: null,
   cropSeq: 0,
   previewSeq: 0,
@@ -117,7 +118,17 @@ async function loadPhotos() {
 
 async function route() {
   const m = location.hash.match(/^#\/photo\/([0-9a-f]+)$/);
-  if (state.dirty) await save({ silent: true });
+  if (state.dirty && state.id && (!m || m[1] !== state.id)) {
+    if (state.leaveFailed) {
+      // Deuxième tentative de sortie après un échec : on abandonne les modifications.
+      state.dirty = false;
+    } else if (!(await save({ silent: true, leaving: true }))) {
+      // Échec : on reste sur la fiche, sans perdre les modifications.
+      state.leaveFailed = true;
+      history.replaceState(null, "", `#/photo/${state.id}`);
+      return;
+    }
+  }
   if (m) await openPhoto(m[1]);
   else closeDetail();
 }
@@ -160,6 +171,7 @@ async function openPhoto(id) {
     location: a.location ?? "",
   };
   state.dirty = false;
+  state.leaveFailed = false;
   state.autoFormat = null;
 
   $("#gallery").hidden = true;
@@ -218,6 +230,15 @@ function renderControls() {
     b.setAttribute("aria-pressed", String((b.dataset.post || null) === e.post));
   }
   renderFormatButtons();
+  renderRetouch();
+  $("#caption").value = e.caption;
+  $("#tags").value = e.tags;
+  $("#location").value = e.location;
+}
+
+// Curseurs : valeur modifiée, sinon réglage auto du cadre courant (comme l'aperçu et l'export).
+function renderRetouch() {
+  const e = state.edit;
   const auto = state.detail.auto_retouch;
   for (const input of document.querySelectorAll("#retouch input[data-key]")) {
     const key = input.dataset.key;
@@ -231,9 +252,6 @@ function renderControls() {
       label.classList.toggle("modified", modified);
     }
   }
-  $("#caption").value = e.caption;
-  $("#tags").value = e.tags;
-  $("#location").value = e.location;
 }
 
 function renderFormatButtons() {
@@ -245,7 +263,7 @@ function renderFormatButtons() {
   }
 }
 
-function markDirty() { state.dirty = true; updateDirty(); }
+function markDirty() { state.dirty = true; state.leaveFailed = false; updateDirty(); }
 function updateDirty() { $("#dirty").textContent = state.dirty ? "Modifications non enregistrées" : ""; }
 
 // ---------- cadre de recadrage et aperçu ----------
@@ -255,6 +273,7 @@ function cropParams(withRetouch) {
   const q = new URLSearchParams();
   if (e.format) q.set("format", e.format);
   if (e.focus) { q.set("fx", e.focus[0]); q.set("fy", e.focus[1]); }
+  else q.set("nofocus", "true"); // le point retiré l'emporte sur celui enregistré
   if (withRetouch) for (const [k, v] of Object.entries(e.retouch)) q.set(k, String(v));
   return q;
 }
@@ -267,6 +286,7 @@ async function refreshCrop() {
     data = await (await api(`/api/photos/${state.id}/crop?${cropParams(false)}`)).json();
   } catch { return; }
   if (seq !== state.cropSeq) return;
+  if (data.auto_retouch) { state.detail.auto_retouch = data.auto_retouch; renderRetouch(); }
   const photo = $("#photo");
   if (!photo.clientWidth) return;
   if (!state.edit.format) { state.autoFormat = data.format; renderFormatButtons(); }
@@ -280,6 +300,7 @@ async function refreshCrop() {
   const dot = $("#focus-dot");
   const focus = state.edit.focus;
   dot.classList.toggle("on", !!focus);
+  $("#clear-focus").hidden = !focus;
   if (focus) { dot.style.left = `${(focus[0] * photo.clientWidth - x0 * sx)}px`; dot.style.top = `${(focus[1] * photo.clientHeight - y0 * sy)}px`; }
 }
 
@@ -319,6 +340,12 @@ function setFocusFromClick(ev) {
   changed();
 }
 
+function clearFocus() {
+  state.edit.focus = null;
+  $("#clear-focus").hidden = true;
+  changed();
+}
+
 function onSlider(ev) {
   const input = ev.target;
   const key = input.dataset.key;
@@ -354,7 +381,7 @@ function buildAnnotation() {
   return out;
 }
 
-async function save({ silent = false } = {}) {
+async function save({ silent = false, leaving = false } = {}) {
   if (!state.id) return true;
   const id = state.id;
   try {
@@ -375,7 +402,10 @@ async function save({ silent = false } = {}) {
     } else {
       showStatus("error", "Échec de l'enregistrement.");
     }
-    if (silent) state.dirty = false; // en quittant la fiche : pas de boucle de ré-enregistrement
+    if (leaving) {
+      // En quittant la fiche : on reste dessus pour ne pas perdre les modifications.
+      $("#status .msg").append(el("p", { text: "La fiche reste ouverte. Corrigez puis enregistrez, ou quittez à nouveau pour abandonner les modifications." }));
+    }
     return false;
   }
 }
@@ -386,7 +416,7 @@ async function runPipeline(ev) {
   ev.preventDefault();
   const count = Math.max(1, parseInt($("#run-count").value, 10) || 3);
   const no_ai = $("#run-noai").checked;
-  if (state.dirty) await save({ silent: true });
+  if (state.dirty && !(await save({ silent: true }))) return;
   $("#run-go").disabled = true;
   showStatus("info", "Préparation des posts en cours…", [], true);
   try {
@@ -446,6 +476,7 @@ function init() {
   $("#reset-retouch").addEventListener("click", resetRetouch);
   for (const id of ["#caption", "#tags", "#location"]) $(id).addEventListener("input", markDirty);
   $("#photo").addEventListener("click", setFocusFromClick);
+  $("#clear-focus").addEventListener("click", clearFocus);
   $("#save").addEventListener("click", () => save());
   $("#back").addEventListener("click", () => { location.hash = "#/"; });
   $("#prev").addEventListener("click", () => neighbour(-1));

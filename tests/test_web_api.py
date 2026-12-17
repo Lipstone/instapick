@@ -107,3 +107,47 @@ def test_thumb_cache_is_written_atomically(api, tmp_path, monkeypatch):
     cached = tmp_path / "lib/.instapick/thumbs" / f"{i}.jpg"
     assert calls == [str(cached)] and cached.is_file()
     assert [p.name for p in cached.parent.iterdir()] == [cached.name]
+
+
+def _half_dark(tmp_path):
+    import numpy as np
+
+    arr = np.full((900, 2400, 3), 230, dtype=np.uint8)
+    arr[:, :1200] = 20  # moitié gauche sombre, moitié droite claire
+    (tmp_path / "lib").mkdir(exist_ok=True)
+    Image.fromarray(arr, "RGB").save(tmp_path / "lib/h.jpg", quality=95)
+
+
+def test_crop_returns_auto_retouch_of_the_crop(tmp_path):
+    import dataclasses
+
+    from fastapi.testclient import TestClient
+
+    from instapick import retouch
+    from instapick.crop import apply_crop
+    from instapick.metadata import open_image
+    from instapick.web.app import create_app
+
+    _half_dark(tmp_path)
+    app = TestClient(create_app(tmp_path / "lib", tmp_path / "out", lambda: None))
+    i = app.get("/api/photos").json()[0]["id"]
+    img = open_image(tmp_path / "lib/h.jpg")
+    results = {}
+    for fx in (0.0, 1.0):
+        data = app.get(f"/api/photos/{i}/crop", params={"format": "square", "fx": fx, "fy": 0.5}).json()
+        cropped, _ = apply_crop(img, "square", tuple(data["box"]))
+        assert data["auto_retouch"] == dataclasses.asdict(retouch.auto_params(cropped))
+        results[fx] = data["auto_retouch"]["exposure"]
+    assert results[0.0] > results[1.0]  # cadre sombre : exposition auto plus forte
+
+    default = app.get(f"/api/photos/{i}/crop").json()
+    assert app.get(f"/api/photos/{i}").json()["auto_retouch"] == default["auto_retouch"]
+
+
+def test_crop_can_ignore_saved_focus(api):
+    i = ids(api)["a.jpg"]
+    api.put(f"/api/photos/{i}/annotation", json={"focus": [1.0, 0.5]})
+    assert api.get(f"/api/photos/{i}/crop", params={"format": "square"}).json()["box"] == [1000, 0, 4000, 3000]
+    r = api.get(f"/api/photos/{i}/crop", params={"format": "square", "nofocus": "true"})
+    assert r.json()["box"] == [500, 0, 3500, 3000]
+    assert api.get(f"/api/photos/{i}/preview", params={"format": "square", "nofocus": "true"}).status_code == 200
