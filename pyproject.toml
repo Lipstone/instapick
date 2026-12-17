@@ -26,8 +26,11 @@ dev = ["pytest", "httpx"]
 [project.scripts]
 instapick = "instapick.cli:main"
 
-[tool.setuptools]
-packages = ["instapick"]
+[tool.setuptools.packages.find]
+include = ["instapick*"]
+
+[tool.setuptools.package-data]
+"instapick.web" = ["static/*"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

@@ -1,4 +1,4 @@
-"""Ligne de commande : `instapick run` et `instapick mark-posted`."""
+"""Ligne de commande : `instapick run`, `mark-posted` et `annotate`."""
 from __future__ import annotations
 
 import argparse
@@ -121,6 +121,25 @@ def _cmd_run(args: argparse.Namespace) -> int:
     return 0
 
 
+def _cmd_annotate(args: argparse.Namespace) -> int:
+    import webbrowser
+
+    import uvicorn
+
+    from .web.app import create_app
+
+    library = Path(args.library)
+    if not library.is_dir():
+        print(f"Banque introuvable : {library}", file=sys.stderr)
+        return 1
+    out = Path(args.out) if args.out else library.resolve().parent / "a-poster"
+    app = create_app(library, out, lambda: _make_client(False))
+    if not args.no_browser:
+        webbrowser.open(f"http://127.0.0.1:{args.port}/")
+    uvicorn.run(app, host="127.0.0.1", port=args.port)
+    return 0
+
+
 def _cmd_mark_posted(args: argparse.Namespace) -> int:
     post_file = Path(args.dossier) / "post.json"
     try:
@@ -154,6 +173,13 @@ def main(argv: list[str] | None = None) -> int:
     run.add_argument("--no-ai", action="store_true", help="mode sans IA")
     run.add_argument("--dry-run", action="store_true", help="affiche le classement sans rien écrire")
     run.set_defaults(func=_cmd_run)
+
+    annotate = sub.add_parser("annotate", help="ouvre l'interface web d'annotation")
+    annotate.add_argument("library", metavar="BANQUE")
+    annotate.add_argument("--port", type=int, default=8765)
+    annotate.add_argument("--out", metavar="DOSSIER", help="défaut : BANQUE/../a-poster")
+    annotate.add_argument("--no-browser", action="store_true", help="n'ouvre pas le navigateur")
+    annotate.set_defaults(func=_cmd_annotate)
 
     mark = sub.add_parser("mark-posted", help="marque un post comme publié")
     mark.add_argument("dossier", metavar="DOSSIER_POST")

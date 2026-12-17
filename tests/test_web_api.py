@@ -1,0 +1,68 @@
+import io
+
+import pytest
+from fastapi.testclient import TestClient
+from PIL import Image
+
+from instapick.cli import main
+from instapick.web.app import create_app
+
+
+@pytest.fixture
+def api(tmp_path, make_photo):
+    make_photo("lib/a.jpg", size=(4000, 3000), color="noise")
+    make_photo("lib/sub/b.jpg", size=(3000, 4000), color="noise")
+    return TestClient(create_app(tmp_path / "lib", tmp_path / "out", lambda: None))
+
+
+def ids(api):
+    return {p["relpath"]: p["id"] for p in api.get("/api/photos").json()}
+
+
+def test_list_photos(api):
+    assert set(ids(api)) == {"a.jpg", "sub/b.jpg"}
+
+
+def test_put_annotation_writes_sidecar_and_updates_list(api, tmp_path):
+    i = ids(api)["a.jpg"]
+    r = api.put(f"/api/photos/{i}/annotation", json={"post": "must", "format": "square", "focus": [0.8, 0.5]})
+    assert r.status_code == 200 and (tmp_path / "lib/a.jpg.yaml").exists()
+    row = next(p for p in api.get("/api/photos").json() if p["id"] == i)
+    assert row["annotated"] and row["post"] == "must"
+    assert api.get(f"/api/photos/{i}").json()["annotation"]["focus"] == [0.8, 0.5]
+
+
+def test_invalid_annotation_is_422_and_writes_nothing(api, tmp_path):
+    r = api.put(f"/api/photos/{ids(api)['a.jpg']}/annotation", json={"format": "panorama"})
+    assert r.status_code == 422 and "panorama" in str(r.json()) and not (tmp_path / "lib/a.jpg.yaml").exists()
+
+
+def test_unknown_or_traversal_id_is_404(api):
+    for bad in ("0000000000000000", "..%2F..%2Fetc%2Fpasswd", "../a.jpg"):
+        assert api.get(f"/api/photos/{bad}/full").status_code == 404
+        assert api.put(f"/api/photos/{bad}/annotation", json={}).status_code == 404
+
+
+def test_crop_follows_focus_and_preview_has_target_size(api):
+    i = ids(api)["a.jpg"]
+    assert api.get(f"/api/photos/{i}/crop", params={"format": "square", "fx": 1.0, "fy": 0.5}).json()["box"] == [1000, 0, 4000, 3000]
+    img = Image.open(io.BytesIO(api.get(f"/api/photos/{i}/preview", params={"format": "portrait"}).content))
+    assert img.size == (1080, 1350)
+
+
+def test_thumb_is_small(api):
+    img = Image.open(io.BytesIO(api.get(f"/api/photos/{ids(api)['sub/b.jpg']}/thumb").content))
+    assert max(img.size) <= 400
+
+
+def test_run_endpoint_exports_posts(api, tmp_path):
+    assert len(api.post("/api/run", json={"count": 1, "no_ai": True}).json()["posts"]) == 1
+    assert any((tmp_path / "out").iterdir())
+
+
+def test_annotate_command_binds_localhost(monkeypatch, tmp_path):
+    seen = {}
+    monkeypatch.setattr("uvicorn.run", lambda app, host, port: seen.update(host=host, port=port))
+    (tmp_path / "lib").mkdir()
+    assert main(["annotate", str(tmp_path / "lib"), "--no-browser"]) == 0
+    assert seen == {"host": "127.0.0.1", "port": 8765}
