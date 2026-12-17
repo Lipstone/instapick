@@ -64,6 +64,15 @@ def write_caption(client: anthropic.Anthropic | None, c: Candidate) -> Caption:
 
 
 def render(c: Caption) -> str:
-    tags = " ".join(f"#{t}" for t in c.hashtags[:MAX_HASHTAGS])
-    out = f"{c.text}\n\n{tags}" if tags else c.text
-    return out[:MAX_LENGTH]
+    """Texte puis hashtags ; au-delà de 2 200 caractères on coupe d'abord le texte,
+    puis on retire des hashtags entiers en fin de liste : jamais de hashtag tronqué."""
+    tags = [f"#{t}" for t in c.hashtags[:MAX_HASHTAGS]]
+    while tags and len(" ".join(tags)) > MAX_LENGTH:
+        tags.pop()
+    block = " ".join(tags)
+    text = c.text.strip()
+    if block:
+        room = MAX_LENGTH - len(block) - 2  # 2 = ligne vide entre texte et hashtags
+        text = text[:room].rstrip() if room > 0 else ""
+        return f"{text}\n\n{block}" if text else block
+    return text[:MAX_LENGTH]

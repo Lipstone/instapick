@@ -36,3 +36,25 @@ def test_render_limits_hashtags_and_length():
 
 def test_render_text_blank_line_hashtags():
     assert render(Caption(text="hi", hashtags=["a", "b"])) == "hi\n\n#a #b"
+
+
+def test_render_never_cuts_a_hashtag():
+    tags = [f"motcle{i:02d}" for i in range(30)]
+    out = render(Caption(text="x" * 3000, hashtags=tags))
+    assert len(out) <= 2200 and out.endswith("#motcle29")
+    assert out.split("\n\n")[1].split() == [f"#{t}" for t in tags]
+
+
+def test_render_drops_whole_trailing_tags_when_tags_alone_are_too_long():
+    tags = [f"{i:02d}" + "t" * 100 for i in range(30)]  # ~3100 caractères de hashtags
+    out = render(Caption(text="bonjour", hashtags=tags))
+    assert len(out) <= 2200
+    kept = out.split("\n\n")[-1].split()
+    assert kept and all(k[1:] in tags for k in kept)  # aucun tag tronqué
+    assert [k[1:] for k in kept] == tags[:len(kept)]
+
+
+def test_render_without_text_has_no_leading_blank_lines():
+    assert render(Caption(text="", hashtags=["a", "b"])) == "#a #b"
+    assert render(Caption(text="  ", hashtags=["a"])) == "#a"
+    assert render(Caption(text="hi", hashtags=[])) == "hi"
