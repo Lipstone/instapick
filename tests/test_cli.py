@@ -79,3 +79,24 @@ def test_make_client_with_key(monkeypatch):
 
     monkeypatch.setenv("ANTHROPIC_API_KEY", "sk-test")
     assert _make_client(False) is not None
+
+
+def test_export_failure_skips_photo_and_continues(tmp_path, make_photo, monkeypatch, capsys):
+    import instapick.cli as cli
+
+    for i in range(2):
+        make_photo(f"lib/p{i}.jpg", size=(3000, 2000), color="noise")
+    real = cli.export_post
+    calls = []
+
+    def flaky(*args, **kw):
+        calls.append(1)
+        if len(calls) == 1:
+            raise OSError("disque plein")
+        return real(*args, **kw)
+
+    monkeypatch.setattr(cli, "export_post", flaky)
+    created = run_pipeline(tmp_path / "lib", tmp_path / "out", 2, None, dry_run=False)
+    out = capsys.readouterr().out
+    assert len(created) == 1 and len(calls) == 2
+    assert "disque plein" in out and "Avertissements" in out

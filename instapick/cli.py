@@ -26,6 +26,20 @@ from .select import select_photos
 STATE_DIR = ".instapick"
 
 
+def _export_one(c: Candidate, client, out: Path) -> tuple[Path, str, list[str]]:
+    img = open_image(c.meta.path)
+    fmt = choose_format(img.width, img.height, c.annotation, c.analysis)
+    box = compute_crop(img.width, img.height, fmt, c.annotation.focus, c.analysis.subject_box)
+    cropped, warnings = apply_crop(img, fmt, box)
+    params = retouch.merge(retouch.auto_params(cropped), c.annotation.retouch)
+    final = retouch.apply(cropped, params)
+    cap = write_caption(client, c)
+    if c.analysis.source == "fallback":
+        warnings = [*warnings, "Analyse sans IA (mode dégradé)"]
+    folder = export_post(final, cap, c, fmt, box, params, warnings, out)
+    return folder, fmt, warnings
+
+
 def run_pipeline(
     library: Path,
     out: Path,
@@ -72,16 +86,12 @@ def run_pipeline(
     created: list[Path] = []
     all_warnings: list[str] = []
     for c in selected:
-        img = open_image(c.meta.path)
-        fmt = choose_format(img.width, img.height, c.annotation, c.analysis)
-        box = compute_crop(img.width, img.height, fmt, c.annotation.focus, c.analysis.subject_box)
-        cropped, warnings = apply_crop(img, fmt, box)
-        params = retouch.merge(retouch.auto_params(cropped), c.annotation.retouch)
-        final = retouch.apply(cropped, params)
-        cap = write_caption(client, c)
-        if c.analysis.source == "fallback":
-            warnings = [*warnings, "Analyse sans IA (mode dégradé)"]
-        folder = export_post(final, cap, c, fmt, box, params, warnings, out)
+        try:
+            folder, fmt, warnings = _export_one(c, client, out)
+        except Exception as exc:  # une photo en échec n'arrête pas les suivantes
+            print(f"Avertissement : {c.meta.path.name} non exportée ({exc})")
+            all_warnings.append(f"{c.meta.path.name} : export impossible ({exc})")
+            continue
         created.append(folder)
         print(f"{c.meta.path.name} → {folder.name} (format {fmt}, score {c.score:.2f})")
         all_warnings += [f"{c.meta.path.name} : {w}" for w in warnings]
