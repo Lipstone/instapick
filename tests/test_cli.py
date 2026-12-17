@@ -100,3 +100,27 @@ def test_export_failure_skips_photo_and_continues(tmp_path, make_photo, monkeypa
     out = capsys.readouterr().out
     assert len(created) == 1 and len(calls) == 2
     assert "disque plein" in out and "Avertissements" in out
+
+
+def test_run_skips_never_and_posted_photos_before_analysis(tmp_path, make_photo, monkeypatch, capsys):
+    from datetime import date
+
+    import instapick.cli as cli
+    from instapick.history import History
+    from instapick.metadata import read_metadata
+
+    lib = tmp_path / "lib"
+    make_photo("lib/a.jpg", size=(1200, 900), color="noise")
+    make_photo("lib/never.jpg", size=(1200, 900), color="noise")
+    posted = make_photo("lib/posted.jpg", size=(1200, 900), color="noise")
+    (lib / "never.jpg.yaml").write_text("post: never\n")
+    History(lib / ".instapick/history.json").mark_posted(read_metadata(posted).sha256, str(posted), date(2026, 1, 1))
+    opened = []
+    real_open = cli.open_image
+    monkeypatch.setattr(cli, "open_image", lambda p: (opened.append(p.name), real_open(p))[1])
+    client = FakeClient([Analysis(aesthetic=7, instagram_fit=7), Caption(text="ok", hashtags=[])])
+    run_pipeline(lib, tmp_path / "out", 3, client, dry_run=False)
+    out = capsys.readouterr().out
+    assert sum(1 for c in client.calls if c["output_format"] is Analysis) == 1
+    assert "never.jpg" not in opened and "posted.jpg" not in opened
+    assert "Analyse 1/1 : a.jpg" in out

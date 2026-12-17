@@ -58,10 +58,18 @@ def run_pipeline(
         return []
     annotations = load_annotations(library, [m.path for m in metas])
 
+    history = History(state / "history.json")
+    # Les photos exclues ou déjà postées ne sont ni décodées ni analysées (appel payant).
+    todo = [
+        m for m in metas
+        if annotations[m.path].post != "never" and not history.is_posted(m.sha256)
+    ]
+
     # Toutes les analyses d'abord, puis les légendes des photos retenues.
     candidates: list[Candidate] = []
-    for meta in metas:
+    for i, meta in enumerate(todo, 1):
         annotation = annotations[meta.path]
+        print(f"Analyse {i}/{len(todo)} : {meta.path.name}")
         try:
             img = open_image(meta.path)
         except Exception as exc:  # fichier devenu illisible entre-temps
@@ -70,7 +78,6 @@ def run_pipeline(
         analysis = analyze_photo(client, img, meta, annotation, state / "cache")
         candidates.append(Candidate(meta, annotation, assess(img), phash(img), analysis))
 
-    history = History(state / "history.json")
     selected = select_photos(candidates, count, history)
     if not selected:
         print("Aucune photo à poster : tout est déjà posté, exclu ou de trop faible qualité.")
