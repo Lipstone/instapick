@@ -60,6 +60,11 @@ class Analysis(BaseModel):
     source: Literal["claude", "fallback"] = "claude"
 
 
+class Caption(BaseModel):
+    text: str
+    hashtags: list[str] = []  # sans '#', sans espaces
+
+
 @dataclass
 class Candidate:
     meta: PhotoMeta

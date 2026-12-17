@@ -136,3 +136,30 @@ class FakeClient:
         self.calls: list[dict] = []
         self.messages = _Messages(self)
         self.beta = _Beta(self)
+
+
+@pytest.fixture
+def make_candidate():
+    from datetime import datetime
+
+    from instapick.models import Analysis, Annotation, Candidate, PhotoMeta
+    from instapick.quality import QualityReport
+
+    def make(path=None, annotation=None, keywords=None) -> Candidate:
+        meta = PhotoMeta(
+            path=path or Path("/photos/IMG_0001.jpg"),
+            sha256="ab" * 32,
+            width=1200,
+            height=900,
+            taken_at=datetime(2026, 7, 14, 18, 30),
+            keywords=list(keywords or []),
+        )
+        return Candidate(
+            meta=meta,
+            annotation=annotation if annotation is not None else Annotation(),
+            quality=QualityReport(sharpness=1.0, exposure=0.5, clipped=0.0, score=0.5),
+            phash="0" * 16,
+            analysis=Analysis(),
+        )
+
+    return make

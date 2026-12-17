@@ -83,6 +83,28 @@ def _valid_box(box) -> bool:
     return all(0 <= v <= 1 for v in box) and x0 < x1 and y0 < y1
 
 
+def call_structured(client, output_format, effort: str, content: list, label: str):
+    """Appel Claude à sortie structurée ; renvoie None (avec avertissement) en cas d'échec ou de refus."""
+    try:
+        response = client.beta.messages.parse(
+            model=MODEL,
+            max_tokens=16000,
+            thinking={"type": "adaptive"},
+            output_config={"effort": effort},
+            betas=["server-side-fallback-2026-07-01"],
+            fallbacks="default",
+            messages=[{"role": "user", "content": content}],
+            output_format=output_format,
+        )
+        if response.stop_reason == "refusal" or response.parsed_output is None:
+            log.warning("Réponse refusée pour %s : mode dégradé", label)
+            return None
+        return response.parsed_output
+    except (anthropic.APIError, ValidationError) as exc:
+        log.warning("Appel impossible pour %s (%s) : mode dégradé", label, exc)
+        return None
+
+
 def analyze_photo(
     client: anthropic.Anthropic | None,
     img: Image.Image,
@@ -104,23 +126,8 @@ def analyze_photo(
         {"type": "image", "source": {"type": "base64", "media_type": "image/jpeg", "data": _encode(img)}},
         {"type": "text", "text": _context(meta, annotation)},
     ]
-    try:
-        response = client.beta.messages.parse(
-            model=MODEL,
-            max_tokens=16000,
-            thinking={"type": "adaptive"},
-            output_config={"effort": "low"},
-            betas=["server-side-fallback-2026-07-01"],
-            fallbacks="default",
-            messages=[{"role": "user", "content": content}],
-            output_format=Analysis,
-        )
-        if response.stop_reason == "refusal" or response.parsed_output is None:
-            log.warning("Analyse refusée pour %s : mode dégradé", meta.path.name)
-            return fallback_analysis(meta)
-        analysis = response.parsed_output
-    except (anthropic.APIError, ValidationError) as exc:
-        log.warning("Analyse impossible pour %s (%s) : mode dégradé", meta.path.name, exc)
+    analysis = call_structured(client, Analysis, "low", content, meta.path.name)
+    if analysis is None:
         return fallback_analysis(meta)
 
     analysis = analysis.model_copy(update={"source": "claude"})
