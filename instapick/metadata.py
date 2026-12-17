@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import hashlib
 import logging
+import math
 from datetime import datetime
 from pathlib import Path
 
@@ -31,14 +32,52 @@ def _dms_to_deg(dms, ref) -> float:
     return -deg if ref in ("S", "W") else deg
 
 
+def _ifd(exif, tag) -> dict:
+    try:
+        return exif.get_ifd(tag) or {}
+    except Exception:  # IFD corrompu : on l'ignore
+        return {}
+
+
+def _finite(v) -> float | None:
+    try:
+        f = float(v)
+    except (TypeError, ValueError, ZeroDivisionError):
+        return None
+    return f if math.isfinite(f) else None
+
+
 def _gps(exif) -> tuple[float, float] | None:
-    g = exif.get_ifd(GPS_IFD)
+    g = _ifd(exif, GPS_IFD)
     try:
         lat = _dms_to_deg(g[2], g[1])
         lon = _dms_to_deg(g[4], g[3])
-    except (KeyError, TypeError, ValueError, ZeroDivisionError):
+    except Exception:
+        return None
+    if not (math.isfinite(lat) and math.isfinite(lon)):
         return None
     return (lat, lon)
+
+
+def _taken_at(raw) -> datetime | None:
+    try:
+        return datetime.strptime(str(raw), "%Y:%m:%d %H:%M:%S") if raw else None
+    except ValueError:
+        return None
+
+
+def _iso(v) -> int | None:
+    if isinstance(v, tuple):
+        v = v[0] if v else None
+    f = _finite(v)
+    return int(f) if f is not None else None
+
+
+def _label(v) -> str | None:
+    try:
+        return str(v).strip() or None if v else None
+    except Exception:
+        return None
 
 
 def _text(v) -> str | None:
@@ -111,20 +150,8 @@ def read_metadata(path: Path) -> PhotoMeta | None:
     if orientation in (5, 6, 7, 8):
         w, h = h, w
 
-    sub = exif.get_ifd(EXIF_IFD)
-    taken_at = None
-    raw = sub.get(0x9003) or exif.get(0x0132)
-    if raw:
-        try:
-            taken_at = datetime.strptime(str(raw), "%Y:%m:%d %H:%M:%S")
-        except ValueError:
-            pass
-    focal = sub.get(0x920A)
-    iso = sub.get(0x8827)
-    if isinstance(iso, tuple):
-        iso = iso[0] if iso else None
-    model = exif.get(0x0110)
-    lens = sub.get(0xA434)
+    sub = _ifd(exif, EXIF_IFD)
+    taken_at = _taken_at(sub.get(0x9003) or exif.get(0x0132))
 
     rating = _find(xmp, "Rating")
     try:
@@ -139,10 +166,10 @@ def read_metadata(path: Path) -> PhotoMeta | None:
         height=h,
         taken_at=taken_at,
         gps=_gps(exif),
-        camera=str(model).strip() if model else None,
-        lens=str(lens).strip() if lens else None,
-        focal_mm=float(focal) if focal is not None else None,
-        iso=int(iso) if iso is not None else None,
+        camera=_label(exif.get(0x0110)),
+        lens=_label(sub.get(0xA434)),
+        focal_mm=_finite(sub.get(0x920A)),
+        iso=_iso(sub.get(0x8827)),
         keywords=_li_list(_find(xmp, "subject")),
         rating=rating,
         title=_lang_alt(_find(xmp, "title")),
