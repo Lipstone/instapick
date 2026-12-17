@@ -1,0 +1,168 @@
+"""Ligne de commande : `instapick run` et `instapick mark-posted`."""
+from __future__ import annotations
+
+import argparse
+import json
+import logging
+import sys
+from datetime import date
+from pathlib import Path
+
+import anthropic
+
+from . import retouch
+from .analyze import analyze_photo
+from .annotations import load_annotations
+from .caption import write_caption
+from .crop import apply_crop, choose_format, compute_crop
+from .export import export_post
+from .history import History
+from .metadata import open_image, read_metadata
+from .models import Candidate
+from .quality import assess, phash
+from .scan import scan_library
+from .select import select_photos
+
+STATE_DIR = ".instapick"
+
+
+def run_pipeline(
+    library: Path,
+    out: Path,
+    count: int,
+    client: anthropic.Anthropic | None,
+    dry_run: bool,
+) -> list[Path]:
+    library = Path(library)
+    state = library / STATE_DIR
+    state.mkdir(parents=True, exist_ok=True)
+
+    photos = scan_library(library)
+    metas = [m for m in (read_metadata(p) for p in photos) if m is not None]
+    if not metas:
+        print("Aucune photo exploitable trouvée dans la banque.")
+        return []
+    annotations = load_annotations(library, [m.path for m in metas])
+
+    # Toutes les analyses d'abord, puis les légendes des photos retenues.
+    candidates: list[Candidate] = []
+    for meta in metas:
+        annotation = annotations[meta.path]
+        try:
+            img = open_image(meta.path)
+        except Exception as exc:  # fichier devenu illisible entre-temps
+            print(f"Avertissement : {meta.path.name} ignorée ({exc})")
+            continue
+        analysis = analyze_photo(client, img, meta, annotation, state / "cache")
+        candidates.append(Candidate(meta, annotation, assess(img), phash(img), analysis))
+
+    history = History(state / "history.json")
+    selected = select_photos(candidates, count, history)
+    if not selected:
+        print("Aucune photo à poster : tout est déjà posté, exclu ou de trop faible qualité.")
+        return []
+
+    if dry_run:
+        print("Classement (simulation, rien n'est écrit) :")
+        for rank, c in enumerate(selected, 1):
+            fmt = choose_format(c.meta.width, c.meta.height, c.annotation, c.analysis)
+            print(f"{rank}. {c.meta.path.name} — format {fmt}, score {c.score:.2f}")
+        return []
+
+    created: list[Path] = []
+    all_warnings: list[str] = []
+    for c in selected:
+        img = open_image(c.meta.path)
+        fmt = choose_format(img.width, img.height, c.annotation, c.analysis)
+        box = compute_crop(img.width, img.height, fmt, c.annotation.focus, c.analysis.subject_box)
+        cropped, warnings = apply_crop(img, fmt, box)
+        params = retouch.merge(retouch.auto_params(cropped), c.annotation.retouch)
+        final = retouch.apply(cropped, params)
+        cap = write_caption(client, c)
+        if c.analysis.source == "fallback":
+            warnings = [*warnings, "Analyse sans IA (mode dégradé)"]
+        folder = export_post(final, cap, c, fmt, box, params, warnings, out)
+        created.append(folder)
+        print(f"{c.meta.path.name} → {folder.name} (format {fmt}, score {c.score:.2f})")
+        all_warnings += [f"{c.meta.path.name} : {w}" for w in warnings]
+
+    if all_warnings:
+        print("Avertissements :")
+        for w in all_warnings:
+            print(f"  - {w}")
+    return created
+
+
+def _make_client(no_ai: bool) -> anthropic.Anthropic | None:
+    if no_ai:
+        return None
+    try:
+        return anthropic.Anthropic()
+    except Exception:
+        print("Pas d'accès à l'API Claude : mode sans IA")
+        return None
+
+
+def _find_library(start_dir: Path) -> Path | None:
+    start = Path(start_dir)
+    for parent in [start, *start.parents]:
+        if (parent / STATE_DIR).is_dir():
+            return parent
+    return None
+
+
+def _cmd_run(args: argparse.Namespace) -> int:
+    library = Path(args.library)
+    if not library.is_dir():
+        print(f"Banque introuvable : {library}", file=sys.stderr)
+        return 1
+    out = Path(args.out) if args.out else library.resolve().parent / "a-poster"
+    run_pipeline(library, out, args.count, _make_client(args.no_ai), args.dry_run)
+    return 0
+
+
+def _cmd_mark_posted(args: argparse.Namespace) -> int:
+    post_file = Path(args.dossier) / "post.json"
+    try:
+        post = json.loads(post_file.read_text(encoding="utf-8"))
+        source, sha = post["source"], post["sha256"]
+    except (OSError, ValueError, KeyError) as exc:
+        print(f"post.json illisible dans {args.dossier} ({exc})", file=sys.stderr)
+        return 1
+    library = Path(args.library) if args.library else _find_library(Path(source).parent)
+    if library is None:
+        print(
+            "Banque introuvable : aucun dossier .instapick au-dessus de la photo source. "
+            "Indiquez-la avec --library.",
+            file=sys.stderr,
+        )
+        return 1
+    History(library / STATE_DIR / "history.json").mark_posted(sha, source, date.today())
+    print(f"{Path(source).name} marquée comme postée.")
+    return 0
+
+
+def main(argv: list[str] | None = None) -> int:
+    logging.basicConfig(level=logging.WARNING, format="Avertissement : %(message)s")
+    parser = argparse.ArgumentParser(prog="instapick")
+    sub = parser.add_subparsers(dest="command", required=True)
+
+    run = sub.add_parser("run", help="choisit, recadre, retouche et exporte des photos")
+    run.add_argument("library", metavar="BANQUE")
+    run.add_argument("--out", metavar="DOSSIER", help="défaut : BANQUE/../a-poster")
+    run.add_argument("--count", type=int, default=3, metavar="N")
+    run.add_argument("--no-ai", action="store_true", help="mode sans IA")
+    run.add_argument("--dry-run", action="store_true", help="affiche le classement sans rien écrire")
+    run.set_defaults(func=_cmd_run)
+
+    mark = sub.add_parser("mark-posted", help="marque un post comme publié")
+    mark.add_argument("dossier", metavar="DOSSIER_POST")
+    mark.add_argument("--library", metavar="BANQUE")
+    mark.set_defaults(func=_cmd_mark_posted)
+
+    args = parser.parse_args(argv)
+    return args.func(args)
+
+
+if __name__ == "__main__":
+    sys.exit(main())

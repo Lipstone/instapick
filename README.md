@@ -5,4 +5,54 @@ Outil qui choisit dans une banque de photos lesquelles poster sur Instagram, les
 - Spec : [docs/superpowers/specs/2026-12-17-instapick-design.md](docs/superpowers/specs/2026-12-17-instapick-design.md)
 - Plan d'implémentation : [docs/superpowers/plans/2026-12-17-instapick.md](docs/superpowers/plans/2026-12-17-instapick.md)
 
-Le code arrive tâche par tâche en suivant le plan.
+## Installation
+
+```
+python -m venv .venv
+.venv/Scripts/activate        # Windows ; sous Linux/macOS : source .venv/bin/activate
+pip install -e ".[dev]"
+```
+
+## Authentification
+
+L'analyse et les légendes utilisent l'API Claude. Connectez-vous avec `ant auth login`, ou définissez la variable d'environnement `ANTHROPIC_API_KEY`. Sans accès (ou avec `--no-ai`), l'outil tourne en mode dégradé sans IA.
+
+## Banque de photos
+
+Un dossier (récursif) où vous copiez vos photos iCloud. Formats : JPEG, PNG, HEIC. Les fichiers `.MOV` et `.AAE` sont ignorés ; un fichier illisible (par exemple non téléchargé depuis iCloud) est ignoré avec un avertissement. L'état de l'outil est stocké dans `BANQUE/.instapick/` (cache d'analyse, historique).
+
+## Annotations
+
+Optionnelles. Elles sont enregistrées dans un fichier voisin `photo.jpg.yaml`, modifiable à la main ; un fichier `annotations.yaml` à la racine de la banque (clé = chemin relatif) est aussi lu, et le fichier voisin l'emporte. Champs :
+
+- `post`: `must` | `never`
+- `format`: `portrait` | `square` | `landscape` | `story`
+- `focus`: `[x, y]` point d'intérêt, coordonnées normalisées 0–1 (origine en haut à gauche, après rotation EXIF)
+- `retouch`: surcharges de retouche (`exposure`, `contrast`, `saturation`, `warmth`, `sharpen`, `auto_level`)
+- `caption`: idée ou texte de légende
+- `tags`: liste de hashtags/mots-clés
+- `location`: nom de lieu en clair
+
+Exemple :
+
+```yaml
+post: must
+format: square
+focus: [0.7, 0.4]
+retouch: {exposure: 0.3, warmth: 0.2}
+caption: Coucher de soleil sur la plage
+tags: [plage, été]
+location: Biarritz
+```
+
+## Utilisation
+
+```
+instapick run BANQUE                        # 3 posts dans BANQUE/../a-poster
+instapick run BANQUE --count 5 --out D:\a-poster
+instapick run BANQUE --no-ai                # sans appel à l'API Claude
+instapick run BANQUE --dry-run              # affiche le classement, n'écrit rien
+instapick mark-posted a-poster/2026-07-14_IMG_0001   # ne plus reproposer cette photo
+```
+
+Chaque post est un dossier contenant `image.jpg` (sRGB, qualité 92, sans aucune métadonnée EXIF/GPS), `caption.txt` et `post.json`. Après publication, `mark-posted` déduit la banque de la photo source (`--library BANQUE` pour la préciser).

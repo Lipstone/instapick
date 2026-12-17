@@ -1,0 +1,65 @@
+import json
+
+from PIL import Image
+
+from instapick.cli import main, run_pipeline
+from instapick.models import Analysis, Caption
+from tests.conftest import FakeClient
+
+
+def test_run_no_ai_end_to_end(tmp_path, make_photo):
+    lib = tmp_path / "lib"
+    for i in range(4):
+        make_photo(f"lib/p{i}.jpg", size=(3000, 2000), color="noise")
+    (lib / "p3.jpg.yaml").write_text("post: never\n")
+    (lib / "p0.jpg.yaml").write_text("post: must\nformat: square\n")
+    assert main(["run", str(lib), "--out", str(tmp_path / "out"), "--count", "2", "--no-ai"]) == 0
+    posts = sorted((tmp_path / "out").iterdir())
+    assert len(posts) == 2 and all(Image.open(p / "image.jpg").size[0] == 1080 for p in posts)
+    meta = [json.loads((p / "post.json").read_text()) for p in posts]
+    assert "p3.jpg" not in str(meta)
+    assert any(m["format"] == "square" and m["source"].endswith("p0.jpg") for m in meta)
+
+
+def test_mark_posted_excludes_photo_next_run(tmp_path, make_photo):
+    lib = tmp_path / "lib"
+    make_photo("lib/a.jpg", color="noise")
+    main(["run", str(lib), "--out", str(tmp_path / "o1"), "--count", "1", "--no-ai"])
+    post = next((tmp_path / "o1").iterdir())
+    assert main(["mark-posted", str(post)]) == 0
+    main(["run", str(lib), "--out", str(tmp_path / "o2"), "--count", "1", "--no-ai"])
+    assert not (tmp_path / "o2").exists() or not any((tmp_path / "o2").iterdir())
+
+
+def test_mark_posted_without_state_dir_fails(tmp_path, capsys):
+    post = tmp_path / "post"
+    post.mkdir()
+    (post / "post.json").write_text(
+        json.dumps({"source": str(tmp_path / "x" / "a.jpg"), "sha256": "ab"}), encoding="utf-8"
+    )
+    assert main(["mark-posted", str(post)]) == 1
+    assert capsys.readouterr().err
+
+
+def test_dry_run_writes_nothing(tmp_path, make_photo, capsys):
+    make_photo("lib/a.jpg", color="noise")
+    main(["run", str(tmp_path / "lib"), "--out", str(tmp_path / "out"), "--dry-run", "--no-ai"])
+    assert not (tmp_path / "out").exists() and "a.jpg" in capsys.readouterr().out
+
+
+def test_empty_library_exits_cleanly(tmp_path, capsys):
+    (tmp_path / "lib").mkdir()
+    assert main(["run", str(tmp_path / "lib"), "--no-ai"]) == 0
+    assert "Aucune photo" in capsys.readouterr().out
+
+
+def test_run_with_fake_client_uses_subject_box(tmp_path, make_photo):
+    make_photo("lib/a.jpg", size=(4000, 3000), color="noise")
+    client = FakeClient([
+        Analysis(subject_box=(0.8, 0.2, 0.95, 0.8), aesthetic=8, instagram_fit=8,
+                 suggested_format="square", description="", issues=[]),
+        Caption(text="ok", hashtags=[]),
+    ])
+    run_pipeline(tmp_path / "lib", tmp_path / "out", 1, client, dry_run=False)
+    post = json.loads(next((tmp_path / "out").iterdir()).joinpath("post.json").read_text())
+    assert post["crop_box"][2] == 4000  # fenêtre poussée à droite pour garder le sujet
