@@ -69,3 +69,10 @@ def test_run_endpoint_survives_sdk_type_error(tmp_path, make_photo):
     app = TestClient(create_app(tmp_path / "lib", tmp_path / "out", lambda: FakeClient(errors)))
     r = app.post("/api/run", json={"count": 1, "no_ai": False})
     assert r.status_code == 200 and len(r.json()["posts"]) == 1
+
+
+def test_damaged_history_does_not_break_list(api, tmp_path):
+    (tmp_path / "lib/.instapick").mkdir(parents=True, exist_ok=True)
+    (tmp_path / "lib/.instapick/history.json").write_text("{cassé", encoding="utf-8")
+    r = api.get("/api/photos")
+    assert r.status_code == 200 and len(r.json()) == 2
