@@ -1,0 +1,37 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "instapick"
+version = "0.1.0"
+description = "Choisit, recadre et retouche des photos pour Instagram"
+requires-python = ">=3.12"
+dependencies = [
+    "Pillow",
+    "pillow-heif",
+    "defusedxml",
+    "numpy",
+    "imagehash",
+    "PyYAML",
+    "pydantic>=2",
+    "anthropic",
+    "fastapi",
+    "uvicorn",
+    "httpx",
+]
+
+[project.optional-dependencies]
+dev = ["pytest"]
+
+[project.scripts]
+instapick = "instapick.cli:main"
+
+[tool.setuptools.packages.find]
+include = ["instapick*"]
+
+[tool.setuptools.package-data]
+"instapick.web" = ["static/*"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]

@@ -15,3 +15,7 @@ __pycache__/
 *.HEIF
 !tests/**/*.jpg
 !tests/**/*.png
+*.egg-info/
+.pytest_cache/
+tests/sample-library/*.yaml
+tests/sample-library/.instapick/
