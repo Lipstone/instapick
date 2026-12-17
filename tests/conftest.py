@@ -1,0 +1,99 @@
+import zlib
+from pathlib import Path
+from typing import Literal
+
+import numpy as np
+import pytest
+from PIL import Image
+
+XMP_SAMPLE = """<?xpacket begin="\ufeff" id="W5M0MpCehiHzreSzNTczkc9d"?>
+<x:xmpmeta xmlns:x="adobe:ns:meta/">
+ <rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#">
+  <rdf:Description rdf:about=""
+    xmlns:dc="http://purl.org/dc/elements/1.1/"
+    xmlns:xmp="http://ns.adobe.com/xap/1.0/"
+    xmp:Rating="4">
+   <dc:subject><rdf:Bag><rdf:li>plage</rdf:li><rdf:li>coucher</rdf:li></rdf:Bag></dc:subject>
+  </rdf:Description>
+ </rdf:RDF>
+</x:xmpmeta>
+<?xpacket end="w"?>"""
+
+XMP_RATING_4 = """<?xpacket begin="\ufeff" id="W5M0MpCehiHzreSzNTczkc9d"?>
+<x:xmpmeta xmlns:x="adobe:ns:meta/">
+ <rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#">
+  <rdf:Description rdf:about="" xmlns:xmp="http://ns.adobe.com/xap/1.0/" xmp:Rating="4"/>
+ </rdf:RDF>
+</x:xmpmeta>
+<?xpacket end="w"?>"""
+
+
+def _noise(size, seed):
+    rng = np.random.default_rng(seed)
+    arr = rng.integers(0, 256, size=(size[1], size[0], 3), dtype=np.uint8)
+    return Image.fromarray(arr, "RGB")
+
+
+def _deg(value):
+    value = abs(value)
+    d = int(value)
+    m = int((value - d) * 60)
+    s = round((value - d - m / 60) * 3600, 4)
+    return (d, m, s)
+
+
+@pytest.fixture
+def make_photo(tmp_path):
+    def make(
+        name: str,
+        size: tuple[int, int] = (1200, 900),
+        color: tuple[int, int, int] | Literal["noise"] = (120, 120, 120),
+        exif: dict | None = None,
+        orientation: int | None = None,
+        xmp: str | None = None,
+    ) -> Path:
+        path = tmp_path / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        if color == "noise":
+            img = _noise(size, zlib.crc32(name.encode()))
+        else:
+            img = Image.new("RGB", size, color)
+        ex = Image.Exif()
+        if exif:
+            sub = ex.get_ifd(0x8769)
+            if "DateTimeOriginal" in exif:
+                sub[0x9003] = exif["DateTimeOriginal"]
+            if "ISOSpeedRatings" in exif:
+                sub[0x8827] = exif["ISOSpeedRatings"]
+            if "FocalLength" in exif:
+                sub[0x920A] = exif["FocalLength"]
+            if "Model" in exif:
+                ex[0x0110] = exif["Model"]
+            if "GPS" in exif:
+                lat, lon = exif["GPS"]
+                g = ex.get_ifd(0x8825)
+                g[1] = "N" if lat >= 0 else "S"
+                g[2] = _deg(lat)
+                g[3] = "E" if lon >= 0 else "W"
+                g[4] = _deg(lon)
+        if orientation:
+            ex[0x0112] = orientation
+        kwargs = {"quality": 92}
+        if len(ex) or exif:
+            kwargs["exif"] = ex
+        if xmp:
+            kwargs["xmp"] = xmp.encode("utf-8")
+        img.save(path, "JPEG", **kwargs)
+        return path
+
+    return make
+
+
+@pytest.fixture
+def noise_image():
+    return _noise((800, 600), 1)
+
+
+@pytest.fixture
+def other_image():
+    return _noise((800, 600), 2)
