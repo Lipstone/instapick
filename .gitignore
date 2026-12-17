@@ -17,3 +17,5 @@ __pycache__/
 !tests/**/*.png
 *.egg-info/
 .pytest_cache/
+tests/sample-library/*.yaml
+tests/sample-library/.instapick/

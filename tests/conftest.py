@@ -4,7 +4,10 @@ from typing import Literal
 
 import numpy as np
 import pytest
+from fastapi.testclient import TestClient
 from PIL import Image
+
+from instapick.web.app import create_app
 
 XMP_SAMPLE = """<?xpacket begin="\ufeff" id="W5M0MpCehiHzreSzNTczkc9d"?>
 <x:xmpmeta xmlns:x="adobe:ns:meta/">
@@ -163,3 +166,10 @@ def make_candidate():
         )
 
     return make
+
+
+@pytest.fixture
+def api(tmp_path, make_photo):
+    make_photo("lib/a.jpg", size=(4000, 3000), color="noise")
+    make_photo("lib/sub/b.jpg", size=(3000, 4000), color="noise")
+    return TestClient(create_app(tmp_path / "lib", tmp_path / "out", lambda: None))

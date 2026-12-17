@@ -1,3 +1,109 @@
 <!doctype html>
-<html lang="fr"><meta charset="utf-8"><title>instapick</title>
-<body><p>Interface d'annotation instapick.</p></body></html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>instapick — annotation</title>
+<link rel="stylesheet" href="/static/style.css">
+</head>
+<body>
+<header class="topbar">
+  <a class="brand" href="#/" aria-label="Retour à la galerie">instapick</a>
+  <nav id="filters" aria-label="Filtres de la galerie"></nav>
+  <div class="run-zone">
+    <form id="run-form" hidden>
+      <label>Posts <input id="run-count" type="number" min="1" value="3"></label>
+      <label class="check"><input id="run-noai" type="checkbox"> sans IA</label>
+      <button type="submit" id="run-go" class="primary">Lancer</button>
+      <button type="button" id="run-cancel">Annuler</button>
+    </form>
+    <button type="button" id="run" class="primary">Préparer les posts</button>
+  </div>
+</header>
+
+<main>
+  <section id="gallery" aria-label="Galerie"></section>
+
+  <section id="detail" hidden aria-label="Fiche photo">
+    <div class="stage">
+      <div class="detail-head">
+        <button type="button" id="back">← Galerie</button>
+        <span id="position" class="muted"></span>
+        <span id="title" class="muted"></span>
+        <span class="spacer"></span>
+        <button type="button" id="prev" aria-label="Photo précédente">←</button>
+        <button type="button" id="next" aria-label="Photo suivante">→</button>
+      </div>
+      <div class="photo-wrap">
+        <div class="photo-box">
+          <img id="photo" alt="Photo à annoter" draggable="false">
+          <div id="crop-frame"><span id="focus-dot"></span></div>
+        </div>
+      </div>
+      <p class="hint">Cliquez sur l'image pour placer le point d'intérêt ; le cadre montre le recadrage.</p>
+    </div>
+
+    <aside class="preview-col">
+      <h2>Aperçu final <span id="preview-info" class="muted"></span></h2>
+      <div class="preview-box"><img id="preview" alt="Aperçu du post final"></div>
+    </aside>
+
+    <aside class="panel">
+      <section>
+        <h2>Publication</h2>
+        <div id="post-buttons" class="seg" role="group" aria-label="Publication">
+          <button type="button" data-post="must">À poster</button>
+          <button type="button" data-post="never">Ne pas poster</button>
+          <button type="button" data-post="">Auto</button>
+        </div>
+      </section>
+
+      <section>
+        <h2>Format</h2>
+        <div id="format-buttons" class="seg" role="group" aria-label="Format">
+          <button type="button" data-format="">Auto</button>
+          <button type="button" data-format="portrait">1 Portrait</button>
+          <button type="button" data-format="square">2 Carré</button>
+          <button type="button" data-format="landscape">3 Paysage</button>
+          <button type="button" data-format="story">4 Story</button>
+        </div>
+      </section>
+
+      <section id="retouch">
+        <h2>Retouche <button type="button" id="reset-retouch" class="link">Réinitialiser</button></h2>
+        <label class="slider">Exposition <output></output><input type="range" data-key="exposure" min="-2" max="2" step="0.05"></label>
+        <label class="slider">Contraste <output></output><input type="range" data-key="contrast" min="0.5" max="1.5" step="0.02"></label>
+        <label class="slider">Saturation <output></output><input type="range" data-key="saturation" min="0" max="2" step="0.02"></label>
+        <label class="slider">Chaleur <output></output><input type="range" data-key="warmth" min="-1" max="1" step="0.02"></label>
+        <label class="slider">Netteté <output></output><input type="range" data-key="sharpen" min="0" max="2" step="0.05"></label>
+        <label class="check"><input type="checkbox" data-key="auto_level"> Niveaux auto</label>
+      </section>
+
+      <section>
+        <h2>Texte</h2>
+        <label class="field">Légende<textarea id="caption" rows="3" placeholder="Idée ou texte de légende"></textarea></label>
+        <label class="field">Hashtags<input id="tags" type="text" placeholder="plage, été"></label>
+        <label class="field">Lieu<input id="location" type="text" placeholder="Biarritz"></label>
+      </section>
+
+      <div class="save-row">
+        <button type="button" id="save" class="primary">Enregistrer <kbd>Ctrl+S</kbd></button>
+        <span id="dirty" class="muted"></span>
+      </div>
+
+      <section>
+        <h2>Métadonnées</h2>
+        <dl id="meta"></dl>
+      </section>
+      <section>
+        <h2>Analyse Claude</h2>
+        <div id="analysis"></div>
+      </section>
+    </aside>
+  </section>
+</main>
+
+<div id="status" role="status" aria-live="polite"></div>
+<script type="module" src="/static/app.js"></script>
+</body>
+</html>

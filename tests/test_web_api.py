@@ -1,18 +1,8 @@
 import io
 
-import pytest
-from fastapi.testclient import TestClient
 from PIL import Image
 
 from instapick.cli import main
-from instapick.web.app import create_app
-
-
-@pytest.fixture
-def api(tmp_path, make_photo):
-    make_photo("lib/a.jpg", size=(4000, 3000), color="noise")
-    make_photo("lib/sub/b.jpg", size=(3000, 4000), color="noise")
-    return TestClient(create_app(tmp_path / "lib", tmp_path / "out", lambda: None))
 
 
 def ids(api):
