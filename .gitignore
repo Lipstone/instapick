@@ -1,0 +1,17 @@
+.instapick/
+a-poster/
+.venv/
+__pycache__/
+*.pyc
+*.jpg
+*.jpeg
+*.png
+*.heic
+*.heif
+*.JPG
+*.JPEG
+*.PNG
+*.HEIC
+*.HEIF
+!tests/**/*.jpg
+!tests/**/*.png
