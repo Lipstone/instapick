@@ -75,3 +75,12 @@ def test_invalid_subject_box_is_dropped(tmp_path, make_photo):
     bad = Analysis(subject_box=(0.6, 0.1, 0.4, 0.9))
     a = analyze_photo(FakeClient([bad]), open_image(p), meta, Annotation(), tmp_path / "cache")
     assert a.subject_box is None and a.source == "claude"
+
+
+def test_analyze_falls_back_on_any_sdk_failure(tmp_path, make_photo):
+    # Sans clé, le SDK lève TypeError au moment de la requête.
+    p = make_photo("a.jpg")
+    meta = read_metadata(p)
+    for i, exc in enumerate((TypeError("Could not resolve authentication method"), anthropic.AnthropicError("x"))):
+        a = analyze_photo(FakeClient([exc]), open_image(p), meta, Annotation(), tmp_path / f"c{i}")
+        assert a.source == "fallback"

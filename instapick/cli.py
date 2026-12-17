@@ -97,10 +97,14 @@ def _make_client(no_ai: bool) -> anthropic.Anthropic | None:
     if no_ai:
         return None
     try:
-        return anthropic.Anthropic()
+        client = anthropic.Anthropic()
     except Exception:
+        client = None
+    # Sans clé, le SDK ne lève rien ici mais échoue à chaque requête : on le détecte sans appel réseau.
+    if client is None or not (client.api_key or client.auth_token):
         print("Pas d'accès à l'API Claude : mode sans IA")
         return None
+    return client
 
 
 def _find_library(start_dir: Path) -> Path | None:

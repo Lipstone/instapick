@@ -56,3 +56,16 @@ def test_annotate_command_binds_localhost(monkeypatch, tmp_path):
     (tmp_path / "lib").mkdir()
     assert main(["annotate", str(tmp_path / "lib"), "--no-browser"]) == 0
     assert seen == {"host": "127.0.0.1", "port": 8765}
+
+
+def test_run_endpoint_survives_sdk_type_error(tmp_path, make_photo):
+    from fastapi.testclient import TestClient
+
+    from instapick.web.app import create_app
+    from tests.conftest import FakeClient
+
+    make_photo("lib/a.jpg", size=(1200, 900), color="noise")
+    errors = [TypeError("Could not resolve authentication method") for _ in range(5)]
+    app = TestClient(create_app(tmp_path / "lib", tmp_path / "out", lambda: FakeClient(errors)))
+    r = app.post("/api/run", json={"count": 1, "no_ai": False})
+    assert r.status_code == 200 and len(r.json()["posts"]) == 1

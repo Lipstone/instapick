@@ -100,7 +100,8 @@ def call_structured(client, output_format, effort: str, content: list, label: st
             log.warning("Réponse refusée pour %s : mode dégradé", label)
             return None
         return response.parsed_output
-    except (anthropic.APIError, ValidationError) as exc:
+    except (anthropic.AnthropicError, TypeError, ValidationError) as exc:
+        # TypeError : le SDK la lève à la requête quand aucune clé n'est configurée.
         log.warning("Appel impossible pour %s (%s) : mode dégradé", label, exc)
         return None
 

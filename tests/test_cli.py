@@ -63,3 +63,19 @@ def test_run_with_fake_client_uses_subject_box(tmp_path, make_photo):
     run_pipeline(tmp_path / "lib", tmp_path / "out", 1, client, dry_run=False)
     post = json.loads(next((tmp_path / "out").iterdir()).joinpath("post.json").read_text())
     assert post["crop_box"][2] == 4000  # fenêtre poussée à droite pour garder le sujet
+
+
+def test_make_client_without_credentials_is_none(monkeypatch, capsys):
+    from instapick.cli import _make_client
+
+    monkeypatch.delenv("ANTHROPIC_API_KEY", raising=False)
+    monkeypatch.delenv("ANTHROPIC_AUTH_TOKEN", raising=False)
+    assert _make_client(False) is None
+    assert "Pas d'accès à l'API Claude : mode sans IA" in capsys.readouterr().out
+
+
+def test_make_client_with_key(monkeypatch):
+    from instapick.cli import _make_client
+
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "sk-test")
+    assert _make_client(False) is not None
