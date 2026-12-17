@@ -84,3 +84,23 @@ def test_analyze_falls_back_on_any_sdk_failure(tmp_path, make_photo):
     for i, exc in enumerate((TypeError("Could not resolve authentication method"), anthropic.AnthropicError("x"))):
         a = analyze_photo(FakeClient([exc]), open_image(p), meta, Annotation(), tmp_path / f"c{i}")
         assert a.source == "fallback"
+
+
+def test_non_utf8_cache_is_ignored(tmp_path, make_photo, caplog):
+    p = make_photo("a.jpg")
+    meta = read_metadata(p)
+    path = cache_path(tmp_path / "cache", meta, Annotation())
+    path.parent.mkdir(parents=True)
+    path.write_bytes(b"\xff\xfe\xfa pas de l'utf-8")
+    client = FakeClient([SAMPLE_ANALYSIS])
+    a = analyze_photo(client, open_image(p), meta, Annotation(), tmp_path / "cache")
+    assert a.source == "claude" and len(client.calls) == 1 and "a.jpg" in caplog.text
+
+
+def test_unwritable_cache_only_warns(tmp_path, make_photo, caplog):
+    p = make_photo("a.jpg")
+    meta = read_metadata(p)
+    blocker = tmp_path / "cache"
+    blocker.write_text("un fichier, pas un dossier")
+    a = analyze_photo(FakeClient([SAMPLE_ANALYSIS]), open_image(p), meta, Annotation(), blocker)
+    assert a.source == "claude" and "cache" in caplog.text.lower()

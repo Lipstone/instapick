@@ -13,6 +13,7 @@ from PIL import Image
 from pydantic import ValidationError
 
 from .annotations import annotation_to_dict
+from .fsutil import write_atomic
 from .models import Analysis, Annotation, PhotoMeta
 
 log = logging.getLogger(__name__)
@@ -120,7 +121,7 @@ def analyze_photo(
     if path.exists():
         try:
             return Analysis.model_validate_json(path.read_text(encoding="utf-8"))
-        except (ValidationError, OSError):
+        except (ValueError, OSError):  # ValidationError et UnicodeDecodeError sont des ValueError
             log.warning("Cache d'analyse illisible pour %s, nouvelle analyse", meta.path.name)
 
     content = [
@@ -134,6 +135,8 @@ def analyze_photo(
     analysis = analysis.model_copy(update={"source": "claude"})
     if not _valid_box(analysis.subject_box):
         analysis = analysis.model_copy(update={"subject_box": None})
-    path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(analysis.model_dump_json(), encoding="utf-8")
+    try:
+        write_atomic(path, analysis.model_dump_json())
+    except OSError as exc:
+        log.warning("Impossible d'écrire le cache d'analyse pour %s (%s)", meta.path.name, exc)
     return analysis
