@@ -6,6 +6,8 @@ from datetime import datetime
 from pathlib import Path
 from typing import Literal
 
+from pydantic import BaseModel
+
 
 @dataclass
 class PhotoMeta:
@@ -44,3 +46,13 @@ class Annotation:
     caption: str | None = None
     tags: list[str] = field(default_factory=list)
     location: str | None = None
+
+
+class Analysis(BaseModel):
+    subject_box: tuple[float, float, float, float] | None = None  # x0,y0,x1,y1 normalisés
+    aesthetic: float = 5
+    instagram_fit: float = 5
+    suggested_format: Literal["portrait", "square", "landscape"] | None = None
+    description: str = ""
+    issues: list[str] = []
+    source: Literal["claude", "fallback"] = "claude"
