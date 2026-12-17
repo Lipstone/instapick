@@ -1,5 +1,7 @@
 import json
 
+import pytest
+
 from PIL import Image
 
 from instapick.cli import main, run_pipeline
@@ -124,3 +126,24 @@ def test_run_skips_never_and_posted_photos_before_analysis(tmp_path, make_photo,
     assert sum(1 for c in client.calls if c["output_format"] is Analysis) == 1
     assert "never.jpg" not in opened and "posted.jpg" not in opened
     assert "Analyse 1/1 : a.jpg" in out
+
+
+def test_output_survives_cp1252_stdout(tmp_path, make_photo, monkeypatch):
+    import io
+    import sys
+
+    make_photo("lib/a.jpg", color="noise")
+    raw = io.BytesIO()
+    monkeypatch.setattr(sys, "stdout", io.TextIOWrapper(raw, encoding="cp1252", errors="strict"))
+    assert main(["run", str(tmp_path / "lib"), "--out", str(tmp_path / "out"), "--no-ai"]) == 0
+    sys.stdout.flush()
+    assert b"a.jpg ? " in raw.getvalue()
+
+
+@pytest.mark.parametrize("bad", ["0", "-2", "trois"])
+def test_count_must_be_positive(tmp_path, capsys, bad):
+    (tmp_path / "lib").mkdir()
+    with pytest.raises(SystemExit) as exc:
+        main(["run", str(tmp_path / "lib"), "--count", bad, "--no-ai"])
+    assert exc.value.code == 2
+    assert "entier strictement positif" in capsys.readouterr().err

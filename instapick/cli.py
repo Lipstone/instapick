@@ -182,7 +182,20 @@ def _cmd_mark_posted(args: argparse.Namespace) -> int:
     return 0
 
 
+def _positive_int(text: str) -> int:
+    try:
+        n = int(text)
+    except ValueError:
+        n = 0
+    if n < 1:
+        raise argparse.ArgumentTypeError(f"{text!r} : un entier strictement positif est attendu")
+    return n
+
+
 def main(argv: list[str] | None = None) -> int:
+    # Console Windows (cp1252) redirigée : un caractère non représentable ne doit pas planter.
+    if hasattr(sys.stdout, "reconfigure"):
+        sys.stdout.reconfigure(errors="replace")
     logging.basicConfig(level=logging.WARNING, format="Avertissement : %(message)s")
     parser = argparse.ArgumentParser(prog="instapick")
     sub = parser.add_subparsers(dest="command", required=True)
@@ -190,7 +203,7 @@ def main(argv: list[str] | None = None) -> int:
     run = sub.add_parser("run", help="choisit, recadre, retouche et exporte des photos")
     run.add_argument("library", metavar="BANQUE")
     run.add_argument("--out", metavar="DOSSIER", help="défaut : BANQUE/../a-poster")
-    run.add_argument("--count", type=int, default=3, metavar="N")
+    run.add_argument("--count", type=_positive_int, default=3, metavar="N")
     run.add_argument("--no-ai", action="store_true", help="mode sans IA")
     run.add_argument("--dry-run", action="store_true", help="affiche le classement sans rien écrire")
     run.set_defaults(func=_cmd_run)
