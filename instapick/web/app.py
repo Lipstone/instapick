@@ -24,6 +24,7 @@ from ..annotations import (
 )
 from ..cli import STATE_DIR, run_pipeline
 from ..crop import apply_crop, choose_format, compute_crop
+from ..fsutil import write_atomic
 from ..history import History
 from ..metadata import open_image, read_metadata
 from ..models import Analysis, Annotation, PhotoMeta
@@ -154,8 +155,7 @@ def create_app(
         if cached.is_file():
             return FileResponse(cached, media_type="image/jpeg")
         resp = _jpeg(_fit(open_image(meta.path), THUMB_SIDE))
-        cached.parent.mkdir(parents=True, exist_ok=True)
-        cached.write_bytes(resp.body)
+        write_atomic(cached, resp.body)
         return resp
 
     @app.get("/api/photos/{photo_id}/full")

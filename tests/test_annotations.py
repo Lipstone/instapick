@@ -78,3 +78,15 @@ def test_sidecar_with_invalid_yaml_is_ignored_with_warning(tmp_path, make_photo,
     (tmp_path / "a.jpg.yaml").write_text("post: [unclosed\n")
     assert load_annotations(tmp_path, [p])[p] == Annotation()
     assert "a.jpg.yaml" in caplog.text
+
+
+def test_save_annotation_is_atomic(tmp_path, monkeypatch):
+    import os
+
+    photo = tmp_path / "a.jpg"
+    calls = []
+    real = os.replace
+    monkeypatch.setattr(os, "replace", lambda a, b: (calls.append(str(b)), real(a, b)))
+    side = save_annotation(photo, Annotation(post="must"))
+    assert calls == [str(side)] and side.read_text(encoding="utf-8") == "post: must\n"
+    assert sorted(p.name for p in tmp_path.iterdir()) == ["a.jpg.yaml"]

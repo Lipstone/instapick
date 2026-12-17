@@ -7,6 +7,7 @@ from pathlib import Path
 
 import yaml
 
+from .fsutil import write_atomic
 from .models import Annotation, RetouchParams
 
 log = logging.getLogger(__name__)
@@ -188,5 +189,5 @@ def save_annotation(photo: Path, a: Annotation) -> Path:
     if not d:
         side.unlink(missing_ok=True)
         return side
-    side.write_text(yaml.safe_dump(d, allow_unicode=True, sort_keys=False), encoding="utf-8")
+    write_atomic(side, yaml.safe_dump(d, allow_unicode=True, sort_keys=False))
     return side

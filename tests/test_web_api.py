@@ -94,3 +94,16 @@ def test_detail_shows_previous_analysis_after_caption_edit(api, tmp_path):
     assert api.get(f"/api/photos/{i}").json()["analysis"]["description"] == "phare"
     box = api.get(f"/api/photos/{i}/crop", params={"format": "square"}).json()["box"]
     assert box[2] == 4000  # cadre poussé vers le sujet de l'analyse de repli
+
+
+def test_thumb_cache_is_written_atomically(api, tmp_path, monkeypatch):
+    import os
+
+    calls = []
+    real = os.replace
+    monkeypatch.setattr(os, "replace", lambda a, b: (calls.append(str(b)), real(a, b)))
+    i = ids(api)["a.jpg"]
+    assert api.get(f"/api/photos/{i}/thumb").status_code == 200
+    cached = tmp_path / "lib/.instapick/thumbs" / f"{i}.jpg"
+    assert calls == [str(cached)] and cached.is_file()
+    assert [p.name for p in cached.parent.iterdir()] == [cached.name]
