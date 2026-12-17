@@ -8,6 +8,8 @@ from typing import Literal
 
 from pydantic import BaseModel
 
+from instapick.quality import QualityReport
+
 
 @dataclass
 class PhotoMeta:
@@ -56,3 +58,13 @@ class Analysis(BaseModel):
     description: str = ""
     issues: list[str] = []
     source: Literal["claude", "fallback"] = "claude"
+
+
+@dataclass
+class Candidate:
+    meta: PhotoMeta
+    annotation: Annotation
+    quality: QualityReport
+    phash: str
+    analysis: Analysis
+    score: float = 0.0
