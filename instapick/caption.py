@@ -1,4 +1,4 @@
-"""Légende Instagram par Claude, avec repli sans IA."""
+"""Légende Instagram par IA (Claude ou IA locale), avec repli sans IA."""
 from __future__ import annotations
 
 import json
@@ -8,6 +8,7 @@ import anthropic
 
 from .analyze import call_structured
 from .annotations import annotation_to_dict
+from .local_ai import OllamaClient
 from .models import Candidate, Caption
 
 log = logging.getLogger(__name__)
@@ -54,7 +55,7 @@ def _context(c: Candidate) -> str:
     return "\n".join(lines)
 
 
-def write_caption(client: anthropic.Anthropic | None, c: Candidate) -> Caption:
+def write_caption(client: anthropic.Anthropic | OllamaClient | None, c: Candidate) -> Caption:
     if client is None:
         return _fallback(c)
     cap = call_structured(client, Caption, "medium", [{"type": "text", "text": _context(c)}], c.meta.path.name)

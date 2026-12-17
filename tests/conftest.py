@@ -9,6 +9,20 @@ from PIL import Image
 
 from instapick.web.app import create_app
 
+
+@pytest.fixture(autouse=True)
+def _no_real_ollama(monkeypatch):
+    """Aucun test ne touche le réseau : Ollama est « absent » sauf faux serveur installé par le test."""
+    import httpx
+
+    import instapick.local_ai as local_ai
+
+    def refuse(request):
+        raise httpx.ConnectError("réseau interdit dans les tests", request=request)
+
+    monkeypatch.setattr(local_ai, "make_http", lambda timeout: httpx.Client(
+        base_url=local_ai.OLLAMA_URL, transport=httpx.MockTransport(refuse)))
+
 XMP_SAMPLE = """<?xpacket begin="\ufeff" id="W5M0MpCehiHzreSzNTczkc9d"?>
 <x:xmpmeta xmlns:x="adobe:ns:meta/">
  <rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#">

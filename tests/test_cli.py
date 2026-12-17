@@ -72,7 +72,7 @@ def test_make_client_without_credentials_is_none(monkeypatch, capsys):
 
     monkeypatch.delenv("ANTHROPIC_API_KEY", raising=False)
     monkeypatch.delenv("ANTHROPIC_AUTH_TOKEN", raising=False)
-    assert _make_client(False) is None
+    assert _make_client("claude") is None
     assert "Pas d'accès à l'API Claude : mode sans IA" in capsys.readouterr().out
 
 
@@ -80,7 +80,7 @@ def test_make_client_with_key(monkeypatch):
     from instapick.cli import _make_client
 
     monkeypatch.setenv("ANTHROPIC_API_KEY", "sk-test")
-    assert _make_client(False) is not None
+    assert _make_client("claude") is not None
 
 
 def test_export_failure_skips_photo_and_continues(tmp_path, make_photo, monkeypatch, capsys):

@@ -221,6 +221,7 @@ function renderAnalysis(a) {
   parts.push(el("p", { class: "muted", text: `Esthétique ${fmtNum(a.aesthetic)}/10 · Instagram ${fmtNum(a.instagram_fit)}/10` + (a.suggested_format ? ` · format conseillé : ${FORMAT_LABELS[a.suggested_format]}` : "") }));
   if (a.issues && a.issues.length) parts.push(el("ul", {}, ...a.issues.map((t) => el("li", { text: t }))));
   if (a.source === "fallback") parts.push(el("p", { class: "muted", text: "Analyse en mode dégradé (sans IA)." }));
+  if (a.source === "locale") parts.push(el("p", { class: "muted", text: "Analyse par l'IA locale (Ollama)." }));
   box.replaceChildren(...parts);
 }
 

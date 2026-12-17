@@ -57,7 +57,7 @@ class Analysis(BaseModel):
     suggested_format: Literal["portrait", "square", "landscape"] | None = None
     description: str = ""
     issues: list[str] = []
-    source: Literal["claude", "fallback"] = "claude"
+    source: Literal["claude", "locale", "fallback"] = "claude"
 
 
 class Caption(BaseModel):

@@ -1,4 +1,4 @@
-"""Analyse esthétique par Claude vision, avec cache disque et mode dégradé."""
+"""Analyse esthétique par IA vision (Claude ou IA locale), avec cache disque et mode dégradé."""
 from __future__ import annotations
 
 import base64
@@ -14,6 +14,7 @@ from pydantic import ValidationError
 
 from .annotations import annotation_to_dict
 from .fsutil import write_atomic
+from .local_ai import OllamaClient
 from .models import Analysis, Annotation, PhotoMeta
 
 log = logging.getLogger(__name__)
@@ -51,10 +52,12 @@ def _analysis_annotation(annotation: Annotation) -> dict:
     return {k: d[k] for k in _ANALYSIS_FIELDS if k in d}
 
 
-def cache_path(cache_dir: Path, meta: PhotoMeta, annotation: Annotation) -> Path:
+def cache_path(cache_dir: Path, meta: PhotoMeta, annotation: Annotation, tag: str | None = None) -> Path:
+    """`tag` distingue l'IA locale : son analyse n'est pas réutilisée quand Claude devient disponible."""
     blob = json.dumps(_analysis_annotation(annotation), sort_keys=True, ensure_ascii=False)
     digest = hashlib.sha256(blob.encode("utf-8")).hexdigest()[:16]
-    return cache_dir / f"{meta.sha256}-{digest}.json"
+    suffix = f"-{tag}" if tag else ""
+    return cache_dir / f"{meta.sha256}-{digest}{suffix}.json"
 
 
 def read_cached(path: Path) -> Analysis | None:
@@ -116,7 +119,10 @@ def _valid_box(box) -> bool:
 
 
 def call_structured(client, output_format, effort: str, content: list, label: str):
-    """Appel Claude à sortie structurée ; renvoie None (avec avertissement) en cas d'échec ou de refus."""
+    """Appel à sortie structurée (Claude, ou IA locale si `client` en offre un) ;
+    renvoie None (avec avertissement) en cas d'échec ou de refus."""
+    if isinstance(client, OllamaClient):
+        return client.structured(output_format, content, label)
     try:
         response = client.beta.messages.parse(
             model=MODEL,
@@ -139,7 +145,7 @@ def call_structured(client, output_format, effort: str, content: list, label: st
 
 
 def analyze_photo(
-    client: anthropic.Anthropic | None,
+    client: anthropic.Anthropic | OllamaClient | None,
     img: Image.Image,
     meta: PhotoMeta,
     annotation: Annotation,
@@ -148,7 +154,8 @@ def analyze_photo(
     if client is None:
         return fallback_analysis(meta)
 
-    path = cache_path(cache_dir, meta, annotation)
+    local = isinstance(client, OllamaClient)
+    path = cache_path(cache_dir, meta, annotation, client.cache_tag if local else None)
     if path.exists():
         cached = read_cached(path)
         if cached is not None:
@@ -163,7 +170,7 @@ def analyze_photo(
     if analysis is None:
         return fallback_analysis(meta)
 
-    analysis = analysis.model_copy(update={"source": "claude"})
+    analysis = analysis.model_copy(update={"source": "locale" if local else "claude"})
     if not _valid_box(analysis.subject_box):
         analysis = analysis.model_copy(update={"subject_box": None})
     try:
