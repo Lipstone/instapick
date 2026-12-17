@@ -49,10 +49,17 @@ def ollama_status(model: str) -> str:
     return "pret" if _full(model) in names else "sans-modele"
 
 
+def output_schema(output_format: type[BaseModel]) -> dict:
+    """Schéma JSON imposé au modèle : tous les champs obligatoires (sinon un petit modèle répond
+    souvent « {} »), sans le champ interne `source` que l'outil remplit lui-même."""
+    schema = output_format.model_json_schema()
+    schema["properties"].pop("source", None)
+    schema["required"] = list(schema["properties"])
+    return schema
+
+
 class OllamaClient:
     """Client minimal offrant l'appel structuré utilisé par l'analyse et les légendes."""
-
-    source = "locale"
 
     def __init__(self, model: str = DEFAULT_MODEL, http: httpx.Client | None = None):
         self.model = model
@@ -78,7 +85,7 @@ class OllamaClient:
             "model": self.model,
             "messages": [message],
             "stream": False,
-            "format": output_format.model_json_schema(),
+            "format": output_schema(output_format),
             "options": {"temperature": 0.2},
         }
         try:
@@ -92,23 +99,26 @@ class OllamaClient:
 
 
 def pull_model(model: str, out=print) -> bool:
-    """Télécharge le modèle via `POST /api/pull` en affichant un pourcentage ; True si réussi."""
+    """Télécharge le modèle via `POST /api/pull` en affichant un pourcentage (par pas de 5 %
+    par fichier du modèle) ; True si réussi. `name` en plus de `model` pour les anciens Ollama."""
     last = None
     try:
         with make_http(PULL_TIMEOUT) as http:
-            with http.stream("POST", "/api/pull", json={"model": model, "stream": True}) as resp:
+            with http.stream("POST", "/api/pull", json={"model": model, "name": model, "stream": True}) as resp:
                 resp.raise_for_status()
                 for line in resp.iter_lines():
                     if not line.strip():
                         continue
                     event = json.loads(line)
+                    if not isinstance(event, dict):
+                        continue
                     if event.get("error"):
                         out(f"Erreur d'Ollama : {event['error']}")
                         return False
                     total, done = event.get("total"), event.get("completed")
                     if total and done is not None:
                         pct = int(done * 100 / total)
-                        if pct != last:
+                        if last is None or pct < last or pct - last >= 5 or (pct == 100 and last != 100):
                             out(f"  Téléchargement : {pct} %")
                             last = pct
                     if event.get("status") == "success":

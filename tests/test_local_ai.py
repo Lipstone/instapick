@@ -43,7 +43,10 @@ def test_local_analysis_sends_image_schema_and_model(tmp_path, make_photo):
     a = analyze_photo(client, open_image(p), read_metadata(p), Annotation(caption="phare"), tmp_path / "c")
     body = seen[0]
     assert body["model"] == "gemma3:4b" and body["stream"] is False
-    assert body["format"] == Analysis.model_json_schema()
+    schema = body["format"]
+    assert schema["type"] == "object" and "source" not in schema["properties"]
+    assert set(schema["required"]) == {"subject_box", "aesthetic", "instagram_fit", "suggested_format",
+                                       "description", "issues"}
     assert body["options"] == {"temperature": 0.2}
     msg = body["messages"][-1]
     assert msg["role"] == "user" and "phare" in msg["content"] and len(msg["images"]) == 1
@@ -78,7 +81,7 @@ def test_local_caption(make_candidate):
     cap = write_caption(OllamaClient("gemma3:4b", _http(handler)), c)
     assert cap == Caption(text="Soir d'été", hashtags=["mer", "bellevue"])
     body = seen[0]
-    assert body["format"] == Caption.model_json_schema() and "Biarritz" in body["messages"][-1]["content"]
+    assert body["format"]["required"] == ["text", "hashtags"] and "Biarritz" in body["messages"][-1]["content"]
     assert "images" not in body["messages"][-1]
 
 
@@ -239,7 +242,7 @@ def test_installer_ia_pulls_with_progress(ollama, no_claude, capsys):
     ollama(handler)
     assert main(["installer-ia"]) == 0
     out = capsys.readouterr().out
-    assert pulled[0]["model"] == "gemma3:4b" and pulled[0]["stream"] is True
+    assert pulled[0]["model"] == pulled[0]["name"] == "gemma3:4b" and pulled[0]["stream"] is True
     assert "42 %" in out and "100 %" in out and "installé" in out
 
 
@@ -264,7 +267,7 @@ def test_web_run_uses_local_backend(tmp_path, make_photo):
     def handler(request):
         body = json.loads(request.content)
         paths.append("images" in body["messages"][-1])
-        if body["format"] == Analysis.model_json_schema():
+        if "aesthetic" in body["format"]["properties"]:
             return _chat_reply(json.dumps({"aesthetic": 9, "instagram_fit": 9}))
         return _chat_reply(json.dumps({"text": "Bonjour", "hashtags": ["ete"]}))
 

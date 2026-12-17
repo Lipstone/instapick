@@ -219,7 +219,7 @@ def _add_ai_options(p: argparse.ArgumentParser) -> None:
                    help="IA à utiliser (défaut : auto = Claude si une clé existe, sinon IA locale Ollama, sinon aucune)")
     p.add_argument("--no-ai", dest="ia", action="store_const", const="aucune", help="mode sans IA (= --ia aucune)")
     p.add_argument("--model", metavar="MODELE",
-                   help=f"modèle Ollama (défaut : ${local_ai.MODEL_ENV} ou {local_ai.DEFAULT_MODEL})")
+                   help=f"modèle Ollama (défaut : variable {local_ai.MODEL_ENV}, sinon {local_ai.DEFAULT_MODEL})")
 
 
 def _cmd_mark_posted(args: argparse.Namespace) -> int:
@@ -284,7 +284,7 @@ def main(argv: list[str] | None = None) -> int:
 
     inst = sub.add_parser("installer-ia", help="installe le modèle de l'IA locale gratuite (Ollama)")
     inst.add_argument("--model", metavar="MODELE",
-                      help=f"modèle Ollama (défaut : ${local_ai.MODEL_ENV} ou {local_ai.DEFAULT_MODEL})")
+                      help=f"modèle Ollama (défaut : variable {local_ai.MODEL_ENV}, sinon {local_ai.DEFAULT_MODEL})")
     inst.set_defaults(func=_cmd_installer_ia)
 
     args = parser.parse_args(argv)
