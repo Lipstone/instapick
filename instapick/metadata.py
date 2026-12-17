@@ -2,12 +2,13 @@
 from __future__ import annotations
 
 import hashlib
+import io
 import logging
 import math
 from datetime import datetime
 from pathlib import Path
 
-from PIL import Image, ImageOps
+from PIL import Image, ImageCms, ImageOps
 from pillow_heif import register_heif_opener
 
 from .models import PhotoMeta
@@ -19,11 +20,31 @@ EXIF_IFD = 0x8769
 GPS_IFD = 0x8825
 
 
+def _to_srgb(img: Image.Image, icc: bytes | None) -> Image.Image:
+    """Convertit vers sRGB selon le profil ICC embarqué (ex. Display P3 de l'iPhone)."""
+    if icc:
+        try:
+            out = ImageCms.profileToProfile(
+                img,
+                ImageCms.ImageCmsProfile(io.BytesIO(icc)),
+                ImageCms.createProfile("sRGB"),
+                outputMode="RGB",
+            )
+            out.info.pop("icc_profile", None)
+            return out
+        except Exception:  # profil illisible ou non applicable : conversion simple
+            pass
+    out = img.convert("RGB")
+    out.info.pop("icc_profile", None)
+    return out
+
+
 def open_image(path: Path) -> Image.Image:
-    """Ouvre l'image, la redresse selon l'EXIF et la convertit en RGB."""
+    """Ouvre l'image, la redresse selon l'EXIF et la convertit en RGB sRGB."""
     with Image.open(path) as img:
         img.load()
-        return ImageOps.exif_transpose(img).convert("RGB")
+        icc = img.info.get("icc_profile")
+        return _to_srgb(ImageOps.exif_transpose(img), icc)
 
 
 def _dms_to_deg(dms, ref) -> float:

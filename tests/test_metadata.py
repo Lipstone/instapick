@@ -103,3 +103,50 @@ def test_nan_focal_does_not_break_photo_detail(tmp_path, make_photo):
     api = TestClient(create_app(tmp_path / "lib", tmp_path / "out", lambda: None))
     pid = api.get("/api/photos").json()[0]["id"]
     assert api.get(f"/api/photos/{pid}").status_code == 200
+
+
+def _swapped_primaries_profile() -> bytes:
+    """Profil RVB non sRGB : primaires rouge et bleue échangées (sRGB modifié)."""
+    import struct
+
+    from PIL import ImageCms
+
+    b = bytearray(ImageCms.ImageCmsProfile(ImageCms.createProfile("sRGB")).tobytes())
+    entries = {bytes(b[132 + 12 * i:136 + 12 * i]): 132 + 12 * i
+               for i in range(struct.unpack(">I", b[128:132])[0])}
+    r, bl = entries[b"rXYZ"], entries[b"bXYZ"]
+    b[r + 4:r + 12], b[bl + 4:bl + 12] = b[bl + 4:bl + 12], b[r + 4:r + 12]
+    return bytes(b)
+
+
+def test_open_image_converts_embedded_profile_to_srgb(tmp_path):
+    from PIL import Image
+
+    p = tmp_path / "p3.jpg"
+    Image.new("RGB", (8, 8), (255, 0, 0)).save(p, quality=95, icc_profile=_swapped_primaries_profile())
+    img = open_image(p)
+    r, g, b = img.getpixel((4, 4))
+    assert b > 200 and r < 50  # « rouge » du profil = bleu en sRGB
+    assert img.mode == "RGB" and "icc_profile" not in img.info
+
+
+def test_open_image_ignores_broken_profile(tmp_path):
+    from PIL import Image
+
+    p = tmp_path / "bad.jpg"
+    Image.new("RGB", (8, 8), (255, 0, 0)).save(p, quality=95, icc_profile=b"pas un profil icc")
+    r, g, b = open_image(p).getpixel((4, 4))
+    assert r > 200 and b < 50
+
+
+def test_export_of_profiled_photo_has_no_icc(tmp_path, make_candidate):
+    from PIL import Image
+
+    from instapick.export import export_post
+    from instapick.models import Caption, RetouchParams
+
+    p = tmp_path / "p3.jpg"
+    Image.new("RGB", (8, 8), (255, 0, 0)).save(p, icc_profile=_swapped_primaries_profile())
+    d = export_post(open_image(p), Caption(text=""), make_candidate(path=p), "square", (0, 0, 8, 8),
+                    RetouchParams(), [], tmp_path / "out")
+    assert "icc_profile" not in Image.open(d / "image.jpg").info
